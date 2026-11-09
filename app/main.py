@@ -1,0 +1,24 @@
+import logging
+
+from fastapi import FastAPI
+
+from app.config import get_settings
+from app.models.retell import HealthResponse
+from app.routes.webhook import router as webhook_router
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+
+
+def create_app() -> FastAPI:
+    get_settings()
+    application = FastAPI(title="Med spa call webhook", version="0.1.0")
+    application.include_router(webhook_router)
+
+    @application.get("/health")
+    def health() -> HealthResponse:
+        return HealthResponse(status="ok")
+
+    return application
+
+
+app = create_app()

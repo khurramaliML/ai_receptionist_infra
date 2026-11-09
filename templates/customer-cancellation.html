@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<title>appointment cancellation</title>
+<!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]-->
+<style>
+  :root {color-scheme:light;supported-color-schemes:light;}
+  body,table,td,th,a {font-family:Arial,Helvetica,sans-serif;}
+  table {border-collapse:collapse;mso-table-lspace:0pt;mso-table-rspace:0pt;}
+  body {margin:0;padding:0;width:100% !important;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;}
+  a:focus-visible {outline:3px solid #6e9586;outline-offset:4px;}
+  @media screen and (max-width:620px) {
+    .outer {padding:16px 10px !important;}
+    .content {padding:30px 22px !important;}
+    .details {padding:16px !important;}
+    h1 {font-size:32px !important;line-height:38px !important;}
+  }
+</style>
+</head>
+<body bgcolor="#f2f5f3" style="margin:0;padding:0;background-color:#f2f5f3;color:#203c34;">
+<div style="display:none;font-size:0;line-height:0;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">Your {{requested_service}} appointment has been cancelled.</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f2f5f3" style="width:100%;background-color:#f2f5f3;">
+<tr><td class="outer" align="center" style="padding:40px 16px;">
+<!--[if mso]><table role="presentation" width="600" align="center"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:600px;background-color:#ffffff;">
+<tr><td class="content" style="padding:40px;">
+<p style="margin:0 0 38px;font-size:18px;line-height:26px;font-weight:bold;color:#244b3e;">Lumière</p>
+<h1 style="margin:0 0 18px;font-size:38px;line-height:44px;letter-spacing:-1px;font-weight:400;color:#203c34;">Appointment cancelled.</h1>
+<p style="margin:0 0 28px;font-size:16px;line-height:26px;color:#203c34;">Hi {{caller_name}},<br>your appointment at Lumière has been cancelled. We hope to welcome you another time.</p>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#eef3f0" style="width:100%;background-color:#eef3f0;"><tr><td class="details" style="padding:24px;"><h2 style="margin:0 0 12px;font-size:18px;line-height:26px;font-weight:bold;color:#203c34;">Cancelled appointment</h2><table aria-label="Cancelled appointment" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><th scope="row" width="108" valign="top" style="width:108px;padding:9px 16px 9px 0;text-align:left;font-size:14px;line-height:22px;font-weight:400;color:#52615d;">Service</th><td valign="top" style="padding:9px 0;font-size:16px;line-height:24px;color:#203c34;overflow-wrap:anywhere;word-break:break-word;">{{requested_service}}</td></tr><tr><th scope="row" width="108" valign="top" style="width:108px;padding:9px 16px 9px 0;text-align:left;font-size:14px;line-height:22px;font-weight:400;color:#52615d;">Cancelled time</th><td valign="top" style="padding:9px 0;font-size:16px;line-height:24px;color:#203c34;overflow-wrap:anywhere;word-break:break-word;">{{appointment_date}} at {{appointment_time}} ({{appointment_timezone}})</td></tr></table></td></tr></table>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td style="padding:28px 0 0;"><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td bgcolor="#244b3e" style="background-color:#244b3e;mso-padding-alt:15px 24px;"><a href="{{booking_url}}" style="display:inline-block;padding:15px 24px;color:#ffffff;font-size:16px;line-height:22px;font-weight:bold;text-decoration:none;mso-padding-alt:0;text-underline-color:#244b3e;">Book a new appointment</a></td></tr></table></td></tr></table>
+
+<p style="margin:32px 0 0;font-size:14px;line-height:23px;color:#52615d;">Questions about your cancellation? Call <a href="tel:{{spa_phone_e164}}" style="color:#244b3e;text-decoration:underline;">{{spa_phone}}</a>.</p>
+</td></tr></table>
+<!--[if mso]></td></tr></table><![endif]-->
+<p style="max-width:560px;margin:20px 12px 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:20px;color:#52615d;">Sent by Lumière</p>
+</td></tr></table>
+</body></html>

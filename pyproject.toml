@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "med-spa-webhook"
+version = "0.1.0"
+description = "Retell call_analyzed webhook that emails spa call summaries and booking updates."
+requires-python = ">=3.12"
+dependencies = [
+    "email-validator>=2.2",
+    "fastapi[standard]>=0.115",
+    "pydantic-settings>=2.6",
+    "resend>=2.0",
+    "retell-sdk>=4.0",
+    "tzdata>=2024.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.fastapi]
+entrypoint = "app.main:app"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

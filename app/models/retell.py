@@ -1,0 +1,143 @@
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+_TEXT_LIMITS = {
+    "caller_name": 200,
+    "caller_phone": 40,
+    "requested_service": 200,
+    "preferred_time": 200,
+    "appointment_date": 120,
+    "appointment_time": 120,
+    "appointment_timezone": 80,
+    "confirmed_appointment_date": 120,
+    "confirmed_appointment_time": 120,
+    "previous_appointment_date": 120,
+    "previous_appointment_time": 120,
+    "previous_appointment_timezone": 80,
+    "next_step": 2000,
+    "call_score": 32,
+    "call_flag": 64,
+}
+
+
+class CustomAnalysisData(BaseModel):
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+
+    request_type: Annotated[str, Field(max_length=64)] | None = None
+    booking_confirmed: bool = False
+    caller_name: str = ""
+    caller_phone: str = ""
+    caller_email: Annotated[str, Field(max_length=320)] | None = None
+    requested_service: str = ""
+    preferred_time: str = ""
+    appointment_date: str = ""
+    appointment_time: str = ""
+    appointment_timezone: str = ""
+    confirmed_appointment_date: str = ""
+    confirmed_appointment_time: str = ""
+    previous_appointment_date: str = ""
+    previous_appointment_time: str = ""
+    previous_appointment_timezone: str = ""
+    next_step: str = ""
+    call_score: str = ""
+    call_flag: str = ""
+
+    @field_validator("request_type", mode="before")
+    @classmethod
+    def request_type_text(cls, value: object) -> str | None:
+        if not isinstance(value, str):
+            return None
+        stripped = value.strip()
+        return stripped[:64] if stripped else None
+
+    @field_validator("booking_confirmed", mode="before")
+    @classmethod
+    def confirmed_flag(cls, value: object) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().casefold() == "true":
+            return True
+        return False
+
+    @field_validator("caller_email", mode="before")
+    @classmethod
+    def email_text(cls, value: object) -> str | None:
+        if not isinstance(value, str):
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        return stripped[:320]
+
+    @field_validator(*_TEXT_LIMITS.keys(), mode="before")
+    @classmethod
+    def text_field(cls, value: object, info) -> str:
+        if not isinstance(value, str):
+            if isinstance(value, bool) or value is None:
+                return ""
+            if isinstance(value, int | float):
+                value = str(value)
+            else:
+                return ""
+        return value.strip()[: _TEXT_LIMITS[info.field_name]]
+
+
+class CallAnalysis(BaseModel):
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+
+    call_summary: Annotated[str, Field(max_length=20_000)] = ""
+    custom_analysis_data: CustomAnalysisData = Field(default_factory=CustomAnalysisData)
+
+    @field_validator("call_summary", mode="before")
+    @classmethod
+    def summary_text(cls, value: object) -> str:
+        if not isinstance(value, str):
+            return ""
+        return value.strip()[:20_000]
+
+    @field_validator("custom_analysis_data", mode="before")
+    @classmethod
+    def analysis_object(cls, value: object) -> object:
+        if value is None:
+            return {}
+        return value
+
+
+class RetellCall(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    call_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,128}")]
+    start_timestamp: Annotated[int, Field(ge=0, le=9_999_999_999_999)] | None = None
+    recording_url: Annotated[str, Field(max_length=2000)] | None = None
+    call_analysis: CallAnalysis
+
+    @field_validator("start_timestamp", mode="before")
+    @classmethod
+    def timestamp_or_none(cls, value: object) -> object:
+        if value is None or value == "":
+            return None
+        return value
+
+    @field_validator("recording_url", mode="before")
+    @classmethod
+    def recording_text(cls, value: object) -> str | None:
+        if not isinstance(value, str):
+            return None
+        stripped = value.strip()
+        return stripped[:2000] if stripped else None
+
+
+class CallAnalyzedEvent(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    event: Literal["call_analyzed"]
+    call: RetellCall
+
+
+class WebhookAccepted(BaseModel):
+    status: Literal["accepted"]
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"]
