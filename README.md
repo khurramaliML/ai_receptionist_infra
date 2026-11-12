@@ -2,7 +2,7 @@
 
 [github.com/turabali514/ai_receptionist_infra](https://github.com/turabali514/ai_receptionist_infra)
 
-FastAPI service for the Lumière med spa receptionist. Retell posts each finished call here. The owner receives a call summary. A confirmed booking, a reschedule, or a cancellation also emails the owner and the customer through Resend.
+FastAPI service that records Retell calls for multiple businesses, saves booking contacts, and queues tenant-branded email through a shared Resend account. Retell handles Cal.com operations.
 
 ## Clone
 
@@ -22,7 +22,7 @@ Every accepted `call_analyzed` event emails the owner `owner-call-summary.html`.
 | `cancellation` | Owner and customer | `owner-cancellation.html`, `customer-cancellation.html` |
 | Anything else | Owner summary only | `owner-call-summary.html` |
 
-The customer message is skipped when `caller_email` is missing or not a valid address. The owner summary still goes out.
+Customer mail requires a valid email address. For rescheduling and cancellation, the service can look up a saved address by phone within the tenant. Confirmed bookings save a client when both the phone and email are valid.
 
 ## Setup
 
@@ -56,45 +56,80 @@ Fill in `.env`. The process exits on startup if a required value is missing or i
 
 | Variable | Required | Role |
 | --- | --- | --- |
-| `RETELL_API_KEY` | yes | Verifies `X-Retell-Signature` |
-| `RESEND_API_KEY` | yes | Sends mail |
-| `HOST_EMAIL` | yes | From address, for example `Lumière <notifications@yourdomain.com>` |
-| `OWNER_EMAIL` | yes | Spa owner inbox |
-| `SPA_PHONE` | no | Shown in the templates |
-| `SPA_PHONE_E164` | no | E.164 form of the spa number |
-| `SPA_TIMEZONE` | no | Call time display. Default `America/New_York` |
-| `BOOKING_URL` | no | https link in the templates |
-| `RESCHEDULE_URL` | no | https link in the templates |
-| `CANCELLATION_URL` | no | https link in the templates |
-| `BOOKING_DETAILS_URL` | no | https link in the templates |
+| `SUPABASE_URL` | yes | Supabase project API URL |
+| `SUPABASE_PUBLISHABLE_KEY` | yes | Sign-in and requests scoped by the user's access token |
+| `SUPABASE_SECRET_KEY` | yes | Backend-only key for the webhook, worker, and privileged API calls |
+| `RESEND_API_KEY` | yes | Sends email from the shared Resend account |
+| `HOST_EMAIL` | yes | Bare sender address verified in Resend |
+| `EMAIL_MAX_RETRIES` | no | Additional send attempts after the initial one, default 2 |
+| `EMAIL_WORKER_REQUESTS_PER_SECOND` | no | Per-worker Resend pacing, default 5 |
+| Tenant secret variables | per tenant | Retell API key named by the tenant's `retell_secret_ref` |
 
-URL settings must be `https` when set. `SPA_PHONE_E164` must be E.164 when set.
+The repository root is the backend directory. For local development, run `supabase start` and `supabase status` there. Set `SUPABASE_URL=http://127.0.0.1:54321` and copy the local publishable and secret keys into the root `.env`. For hosted deployments, use the API URL and keys from the same project and apply the repository migrations before starting the new API and worker.
+
+Python code can import `create_user_client()` and `create_admin_client()` from `app.supabase_client`. Create a fresh user client for each sign-in or pass the user's access token to `create_user_client(access_token)` for user-scoped requests. Keep the admin client server-side. [Supabase Python initialization](https://supabase.com/docs/reference/python/initializing)
+
+## Database migrations
+
+The four migrations create tenants, clients, Retell calls, and the email outbox. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims.
+
+With Docker running, replay the migrations on a fresh local database from the repository root. The reset discards local database changes and data.
+
+```bash
+supabase start
+supabase db reset --local
+```
+
+For a new hosted database, link the project, preview the pending migrations, and apply them using Supabase CLI 2.x.
+
+```bash
+supabase login
+supabase link --project-ref YOUR_PROJECT_REF
+supabase db push --linked --dry-run
+supabase db push --linked
+```
+
+With Supabase CLI 3.x, use `--remote` in place of `--linked` for both push commands. If the hosted database already contains these tables, reconcile its schema and migration history before applying the baseline. [Supabase deployment guide](https://supabase.com/docs/guides/deployment/database-migrations)
+
+## Tenant onboarding
+
+1. Set a Retell API key in the server environment or `.env`, for example `RETELL_LUMIERE_API_KEY`.
+2. Insert the tenant in Supabase with its name, address, business phone, IANA timezone, owner email, sender display name, Retell agent ID, and `retell_secret_ref` set to the variable name. Use international format for clickable business phone links.
+3. Set the agent's Retell event webhook to `https://YOUR_HOST/webhooks/retell/TENANT_UUID`.
 
 ## Run
 
-With uv:
+Run the API and the worker as separate supervised processes from the repository root.
 
 ```bash
-uv run fastapi dev
+uv run fastapi run
+uv run python -m app.worker
 ```
 
-With the pip virtualenv activated:
+For local development, use `fastapi dev` for the API. In an activated pip virtualenv, omit `uv run`. `GET /health` returns `{"status":"ok"}`.
 
-```bash
-fastapi dev
+The Retell endpoint acknowledges authenticated calls after the call and outbox transaction commits. Duplicate calls receive the same success response. An unknown or inactive tenant, invalid signature, or agent mismatch returns `401`. An invalid call report is logged and returns `400`. A template or temporary database failure is logged and returns `503` so Retell can retry. If retries are exhausted, correct the issue and reprocess the event from Retell.
+
+The worker records Resend acceptance and the provider email ID in `email_deliveries`. Mailbox delivery can be checked separately in Resend. By default, the two retries use jittered delays of 30–60 seconds and 60–120 seconds, extended by `Retry-After` or the daily quota reset when applicable. Retries reuse the original payload and provider key. Ambiguous sends and expired leases can be retried for up to 23 hours from the first claim, within the retry budget. When the budget or window closes, ambiguous sends move to `needs_review`. A definite daily quota rejection with no prior ambiguous send can wait past the window and start a new one at the next claim.
+
+## Monitor and reconcile email
+
+Run the monitor once per minute from a scheduler independent of the worker. For a Linux host using cron and a configured `MAILTO` destination, add this entry using your actual repository and `uv` paths.
+
+```cron
+* * * * * cd /srv/ai_receptionist_infra && /usr/local/bin/uv run python -m app.email_outbox_monitor 2>&1
 ```
 
-In Retell, set the webhook URL to `POST /webhooks/retell`. `GET /health` returns `{"status":"ok"}`. Interactive API docs are at `/docs`.
+The monitor reports due backlog, expired claims, and unacknowledged deliveries in `failed` or `needs_review`. It logs an alert and exits with code 1 when a job has been due for more than five minutes or either unacknowledged count is above zero. A stopped worker can therefore be detected once work becomes overdue. Route the monitor's alerts and the worker's `email_provider_alert` and error-level `email_attempt_finished` logs to your alert destination. Deduplicate repeated alerts there and configure a missed-run alert based on the monitor's `email_outbox_health` log. Use a sending-only Resend key scoped to the verified sender domain. Start with one worker and set its request rate below the team quota, allowing for other applications using the same team.
 
-## Webhook
+For `failed` or `needs_review`, look up the original request in Resend using the delivery key, time and restricted request records. If Resend confirms acceptance, update the terminal row to `accepted` with the confirmed provider email ID and acceptance timestamp, clear `last_error` and leave `next_attempt_at` null. If the evidence is inconclusive, keep the row in review. Set `alert_acknowledged_at = now()` when you have triaged a terminal row and want to silence repeated alerts for it.
 
-`POST /webhooks/retell` reads the raw body, checks `X-Retell-Signature`, then answers.
+After confirming the previous request was never accepted and correcting the cause, requeue the same terminal row by setting `status = 'pending'`, `next_attempt_at = now()`, `first_attempt_at = null`, `attempt_count = 0`, `last_error = null` and `updated_at = now()`. Clear `alert_acknowledged_at` when setting either `accepted` or `pending`. Guard the update by ID, terminal status, and the `updated_at` read during review. Preserve the idempotency key. For `missing_recipient`, verify the intended address and update both `recipient_email` and the stored payload's `to` field in the same transaction before requeueing.
 
-| Result | When |
-| --- | --- |
-| `200 {"status":"accepted"}` | Signature is valid. Events other than `call_analyzed` are acknowledged and ignored. A `call_analyzed` body that fails validation is acknowledged, logged, and not emailed. |
-| `401` | Missing or invalid signature |
-| `400` | Body is not UTF-8 JSON, or JSON is not an object |
-| `413` | Body is larger than 1 MiB |
+## Cutover and verification
 
-Mail is sent after the response, in a background task. A Resend failure is logged and does not change the 200. Each send uses an idempotency key of `call_id/template_name`.
+Apply the migrations, seed and verify the existing tenant, and drain the legacy sender before switching the Retell webhook URL. Exclude pre-cutover calls from manual replay because their sends have no delivery ledger in the new service. Verify one new booking end to end by checking the call, contact, three email rows, and their provider message IDs before onboarding additional tenants.
+
+These four rewritten migrations form a fresh database baseline. Stop the old API and worker before the reset. The reset removes existing application data, including the delivery ledger. Preserve any tenant configuration or delivery records you need before resetting. After applying the four migrations, seed the tenants, deploy the matching API and worker, verify acceptance for one new booking, and enable the independent health check.
+
+Run `uv run pytest` for the unit tests. For integration tests, apply the migrations to a disposable, empty local Supabase stack. Set `TEST_SUPABASE_URL` and `TEST_SUPABASE_SECRET_KEY` to that stack's API URL and secret key. Set `TEST_DATABASE_URL` to the same stack's Postgres connection string for test fixtures and assertions. Run the same test command. The webhook and worker use the Data API during the tests, and email sends are stubbed.

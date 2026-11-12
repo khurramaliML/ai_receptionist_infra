@@ -1,7 +1,7 @@
 import re
 from urllib.parse import urlsplit
 
-_E164 = re.compile(r"^\+[1-9]\d{1,14}$")
+_E164 = re.compile(r"^\+[1-9][0-9]{1,14}\Z")
 _PHONE_SEPARATORS = re.compile(r"[\s().-]")
 _LINE_BREAKS = re.compile(r"[\r\n\t]+")
 

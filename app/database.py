@@ -1,0 +1,83 @@
+from datetime import UTC, datetime
+from email.headerregistry import Address
+from uuid import UUID
+
+import phonenumbers
+
+from app.config import Settings
+from app.models.retell import CallAnalyzedEvent
+from app.models.tenant import Tenant
+from app.services.context import normalize_request_type
+from app.services.dispatch import customer_email, emails_for_event
+from app.supabase_client import admin_database
+from app.values import e164_phone, single_line
+
+
+def active_tenant(settings: Settings, tenant_id: UUID) -> Tenant | None:
+    rows = (admin_database(settings).table("tenants").select("*")
+            .eq("id", str(tenant_id)).eq("is_active", "true").limit(1).execute().data)
+    return Tenant.model_validate(rows[0]) if rows else None
+
+
+def record_call(settings: Settings, tenant: Tenant, event: CallAnalyzedEvent) -> None:
+    call = event.call
+    analysis = call.call_analysis.custom_analysis_data
+    ended_at = (
+        datetime.fromtimestamp(call.end_timestamp / 1000, UTC)
+        if call.end_timestamp is not None else None
+    )
+    request_type = normalize_request_type(analysis.request_type)
+    phone = _contact_phone(analysis.caller_phone)
+    email = customer_email(analysis.caller_email)
+    notification_data = analysis.model_dump()
+    notification_data.update(
+        request_type=request_type,
+        caller_email=email,
+        caller_phone_e164=phone,
+        start_timestamp=call.start_timestamp,
+        recording_url=call.recording_url,
+    )
+
+    db = admin_database(settings)
+    saved_email = None
+    if request_type in ("rescheduling", "cancellation") and email is None and phone:
+        contacts = (db.table("clients").select("email").eq("tenant_id", str(tenant.id))
+                    .eq("phone_number", phone).limit(1).execute().data)
+        if contacts:
+            saved_email = contacts[0]["email"]
+
+    sender = str(Address(display_name=single_line(tenant.email_from_name, 200),
+                         addr_spec=settings.host_email))
+    jobs = emails_for_event(event, tenant, saved_email=saved_email)
+    # Retries reuse the original payload even if tenant settings or templates change.
+    notification_data["email_payloads"] = {job.template_name: job.payload(sender) for job in jobs}
+    db.rpc("record_receptionist_call", {
+        "p_call": {
+            "tenant_id": str(tenant.id),
+            "retell_call_id": call.call_id,
+            "booking_confirmed": analysis.booking_confirmed,
+            "call_summary": call.call_analysis.call_summary,
+            "call_status": call.call_status,
+            "ended_at": ended_at.isoformat() if ended_at is not None else None,
+            "notification_data": notification_data,
+        },
+        "p_jobs": [
+            {"email_kind": job.template_name, "recipient_role": job.recipient_role,
+             "recipient_email": job.to}
+            for job in jobs
+        ],
+        "p_saved_email": saved_email,
+    }).execute()
+
+
+def _contact_phone(value: str) -> str | None:
+    normalized = e164_phone(value)
+    if not normalized:
+        return None
+    try:
+        number = phonenumbers.parse(normalized)
+    except phonenumbers.NumberParseException:
+        return None
+    if phonenumbers.is_valid_number(number):
+        return phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.E164)
+    return None

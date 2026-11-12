@@ -3,21 +3,25 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "med-spa-webhook"
+name = "ai_receptionist_infra"
 version = "0.1.0"
-description = "Retell call_analyzed webhook that emails spa call summaries and booking updates."
+description = "AI receptionist infrastructure for handling Retell call_analyzed webhooks and sending email summaries and booking updates."
 requires-python = ">=3.12"
 dependencies = [
     "email-validator>=2.2",
     "fastapi[standard]>=0.115",
+    "httpx>=0.27",
+    "phonenumbers>=9.0",
     "pydantic-settings>=2.6",
-    "resend>=2.0",
+    "python-dotenv>=1.0",
     "retell-sdk>=4.0",
+    "supabase==2.34.1",
     "tzdata>=2024.2",
 ]
 
 [dependency-groups]
 dev = [
+    "psycopg[binary]>=3.2",
     "pytest>=8.0",
 ]
 

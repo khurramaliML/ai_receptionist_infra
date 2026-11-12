@@ -11,7 +11,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message
 
 def create_app() -> FastAPI:
     get_settings()
-    application = FastAPI(title="Med spa call webhook", version="0.1.0")
+    application = FastAPI(title="Retell email automation", version="0.1.0")
     application.include_router(webhook_router)
 
     @application.get("/health")

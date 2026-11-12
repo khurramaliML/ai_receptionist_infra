@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from app.config import Settings
+from app.models.tenant import Tenant
 from app.models.retell import CustomAnalysisData, RetellCall
 from app.values import e164_phone, https_url
 
@@ -24,7 +24,7 @@ def display_call_flag(value: str) -> str:
     return value
 
 
-def build_context(call: RetellCall, analysis: CustomAnalysisData, settings: Settings) -> dict[str, str]:
+def build_context(call: RetellCall, analysis: CustomAnalysisData, tenant: Tenant) -> dict[str, str]:
     return {
         "caller_name": analysis.caller_name,
         "caller_phone": analysis.caller_phone,
@@ -32,7 +32,7 @@ def build_context(call: RetellCall, analysis: CustomAnalysisData, settings: Sett
         "call_summary": call.call_analysis.call_summary,
         "call_score": analysis.call_score,
         "call_flag": display_call_flag(analysis.call_flag),
-        "call_datetime": format_call_datetime(call.start_timestamp, settings.spa_timezone),
+        "call_datetime": format_call_datetime(call.start_timestamp, tenant.timezone),
         "request_type": analysis.request_type or "",
         "requested_service": analysis.requested_service,
         "preferred_time": analysis.preferred_time,
@@ -47,12 +47,14 @@ def build_context(call: RetellCall, analysis: CustomAnalysisData, settings: Sett
         "previous_appointment_date": analysis.previous_appointment_date,
         "previous_appointment_time": analysis.previous_appointment_time,
         "previous_appointment_timezone": analysis.previous_appointment_timezone,
-        "booking_details_url": settings.booking_details_url,
-        "reschedule_url": settings.reschedule_url,
-        "cancellation_url": settings.cancellation_url,
-        "booking_url": settings.booking_url,
-        "spa_phone": settings.spa_phone,
-        "spa_phone_e164": settings.spa_phone_e164,
+        "booking_details_url": tenant.booking_details_url,
+        "reschedule_url": tenant.reschedule_url,
+        "cancellation_url": tenant.cancellation_url,
+        "booking_url": tenant.booking_url,
+        "business_name": tenant.name,
+        "business_address": tenant.address,
+        "spa_phone": tenant.business_phone,
+        "spa_phone_e164": e164_phone(tenant.business_phone),
     }
 
 
