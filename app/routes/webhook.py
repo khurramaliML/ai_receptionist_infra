@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings, resolve_retell_secret
-from app.database import active_tenant, agent_secret_ref, record_call
+from app.database import active_tenant, agent_workspace, record_call
 from app.models.retell import CallAnalyzedEvent, WebhookAccepted
 from app.services.signature import verify_retell_signature
 
@@ -45,11 +45,11 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
         raise HTTPException(status_code=401, detail="Unauthorized")
     try:
         tenant = await run_in_threadpool(active_tenant, settings, tenant_id)
-        ref = await run_in_threadpool(agent_secret_ref, settings, tenant_id, agent_id) if tenant else None
-        secret = await run_in_threadpool(resolve_retell_secret, ref) if ref else None
+        workspace = await run_in_threadpool(agent_workspace, settings, tenant_id, agent_id) if tenant else None
+        secret = await run_in_threadpool(resolve_retell_secret, workspace.secret_key_ref) if workspace else None
     except (APIError, httpx.RequestError, ValidationError, OSError) as exc:
         raise _unavailable(exc) from None
-    if tenant is None or secret is None or not verify_retell_signature(decoded, signature, secret):
+    if tenant is None or workspace is None or secret is None or not verify_retell_signature(decoded, signature, secret):
         raise HTTPException(status_code=401, detail="Unauthorized")
     if payload.get("event") != "call_analyzed":
         return WebhookAccepted(status="accepted")
@@ -61,7 +61,7 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
         raise HTTPException(status_code=400, detail="Invalid call report") from None
 
     try:
-        await run_in_threadpool(record_call, settings, tenant, event)
+        await run_in_threadpool(record_call, settings, tenant, workspace, event)
     except TemplateError as exc:
         logger.error("retell_email_render_failed tenant_id=%s call_id=%s error_class=%s",
                      tenant_id, event.call.call_id, type(exc).__name__)

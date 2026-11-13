@@ -7,6 +7,7 @@ import phonenumbers
 from app.config import Settings
 from app.models.retell import CallAnalyzedEvent
 from app.models.tenant import Tenant
+from app.models.workspace import TenantWorkspace
 from app.services.context import normalize_request_type
 from app.services.dispatch import customer_email, emails_for_event
 from app.supabase_client import admin_database
@@ -19,13 +20,14 @@ def active_tenant(settings: Settings, tenant_id: UUID) -> Tenant | None:
     return Tenant.model_validate(rows[0]) if rows else None
 
 
-def agent_secret_ref(settings: Settings, tenant_id: UUID, agent_id: str) -> str | None:
-    rows = (admin_database(settings).table("tenant_agents").select("retell_secret_ref")
+def agent_workspace(settings: Settings, tenant_id: UUID, agent_id: str) -> TenantWorkspace | None:
+    rows = (admin_database(settings).table("tenant_agents")
+            .select("tenant_workspaces!inner(secret_key_ref,sender_name,sender_email)")
             .eq("id", agent_id).eq("tenant_id", str(tenant_id)).limit(1).execute().data)
-    return rows[0]["retell_secret_ref"] if rows else None
+    return TenantWorkspace.model_validate(rows[0]["tenant_workspaces"]) if rows else None
 
 
-def record_call(settings: Settings, tenant: Tenant, event: CallAnalyzedEvent) -> None:
+def record_call(settings: Settings, tenant: Tenant, workspace: TenantWorkspace, event: CallAnalyzedEvent) -> None:
     call = event.call
     analysis = call.call_analysis.custom_analysis_data
     ended_at = (
@@ -52,8 +54,8 @@ def record_call(settings: Settings, tenant: Tenant, event: CallAnalyzedEvent) ->
         if contacts:
             saved_email = contacts[0]["email"]
 
-    sender = str(Address(display_name=single_line(tenant.email_from_name, 200),
-                         addr_spec=settings.host_email))
+    sender = str(Address(display_name=single_line(workspace.sender_name, 200),
+                         addr_spec=workspace.sender_email or settings.host_email))
     jobs = emails_for_event(event, tenant, saved_email=saved_email)
     # Retries reuse the original payload even if tenant settings or templates change.
     notification_data["email_payloads"] = {job.template_name: job.payload(sender) for job in jobs}
