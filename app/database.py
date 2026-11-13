@@ -19,6 +19,12 @@ def active_tenant(settings: Settings, tenant_id: UUID) -> Tenant | None:
     return Tenant.model_validate(rows[0]) if rows else None
 
 
+def agent_secret_ref(settings: Settings, tenant_id: UUID, agent_id: str) -> str | None:
+    rows = (admin_database(settings).table("tenant_agents").select("retell_secret_ref")
+            .eq("id", agent_id).eq("tenant_id", str(tenant_id)).limit(1).execute().data)
+    return rows[0]["retell_secret_ref"] if rows else None
+
+
 def record_call(settings: Settings, tenant: Tenant, event: CallAnalyzedEvent) -> None:
     call = event.call
     analysis = call.call_analysis.custom_analysis_data

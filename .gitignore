@@ -13,3 +13,6 @@ docs/
 # Agent Skills
 skills-lock.json
 .agents/
+
+# Tests
+tests/

@@ -1,7 +1,5 @@
 # AI receptionist infra
 
-[github.com/turabali514/ai_receptionist_infra](https://github.com/turabali514/ai_receptionist_infra)
-
 FastAPI service that records Retell calls for multiple businesses, saves booking contacts, and queues tenant-branded email through a shared Resend account. Retell handles Cal.com operations.
 
 ## Clone
@@ -63,7 +61,7 @@ Fill in `.env`. The process exits on startup if a required value is missing or i
 | `HOST_EMAIL` | yes | Bare sender address verified in Resend |
 | `EMAIL_MAX_RETRIES` | no | Additional send attempts after the initial one, default 2 |
 | `EMAIL_WORKER_REQUESTS_PER_SECOND` | no | Per-worker Resend pacing, default 5 |
-| Tenant secret variables | per tenant | Retell API key named by the tenant's `retell_secret_ref` |
+| Agent secret variables | per agent | Retell signing key named by the agent's `retell_secret_ref` |
 
 The repository root is the backend directory. For local development, run `supabase start` and `supabase status` there. Set `SUPABASE_URL=http://127.0.0.1:54321` and copy the local publishable and secret keys into the root `.env`. For hosted deployments, use the API URL and keys from the same project and apply the repository migrations before starting the new API and worker.
 
@@ -71,7 +69,7 @@ Python code can import `create_user_client()` and `create_admin_client()` from `
 
 ## Database migrations
 
-The four migrations create tenants, clients, Retell calls, and the email outbox. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims.
+The migrations create tenants, clients, Retell calls, the email outbox, and tenant agents. They move existing Retell agent IDs into `tenant_agents` and copy each tenant's signing key reference to its agents before removing both columns from `tenants`. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims.
 
 With Docker running, replay the migrations on a fresh local database from the repository root. The reset discards local database changes and data.
 
@@ -93,9 +91,10 @@ With Supabase CLI 3.x, use `--remote` in place of `--linked` for both push comma
 
 ## Tenant onboarding
 
-1. Set a Retell API key in the server environment or `.env`, for example `RETELL_LUMIERE_API_KEY`.
-2. Insert the tenant in Supabase with its name, address, business phone, IANA timezone, owner email, sender display name, Retell agent ID, and `retell_secret_ref` set to the variable name. Use international format for clickable business phone links.
-3. Set the agent's Retell event webhook to `https://YOUR_HOST/webhooks/retell/TENANT_UUID`.
+1. Set each agent's Retell signing key in the server environment or `.env`, for example `RETELL_LUMIERE_INBOUND_API_KEY`. Use the API key marked with the webhook badge in Retell. Agents whose webhooks Retell signs with the same key can share a reference. [Retell webhook verification](https://docs.retellai.com/features/secure-webhook)
+2. Insert the tenant in Supabase with its name, address, business phone, IANA timezone, owner email, and sender display name. Use international format for clickable business phone links.
+3. Insert one `tenant_agents` row per agent. Set `id` to the agent ID, `tenant_id` to the tenant UUID, and `retell_secret_ref` to the signing key's environment variable name.
+4. Set each Retell agent's event webhook to `https://YOUR_HOST/webhooks/retell/TENANT_UUID`. The endpoint uses `call.agent_id` and the tenant UUID to find the signing key reference. It returns `401` for events without an agent ID.
 
 ## Run
 
@@ -130,6 +129,6 @@ After confirming the previous request was never accepted and correcting the caus
 
 Apply the migrations, seed and verify the existing tenant, and drain the legacy sender before switching the Retell webhook URL. Exclude pre-cutover calls from manual replay because their sends have no delivery ledger in the new service. Verify one new booking end to end by checking the call, contact, three email rows, and their provider message IDs before onboarding additional tenants.
 
-These four rewritten migrations form a fresh database baseline. Stop the old API and worker before the reset. The reset removes existing application data, including the delivery ledger. Preserve any tenant configuration or delivery records you need before resetting. After applying the four migrations, seed the tenants, deploy the matching API and worker, verify acceptance for one new booking, and enable the independent health check.
+The first four migrations form the fresh database baseline. Stop the old API and worker before the reset. The reset removes existing application data, including the delivery ledger. Preserve any tenant configuration or delivery records you need before resetting. After applying all migrations, seed the tenants and their agents, deploy the matching API and worker, verify acceptance for one new booking, and enable the independent health check.
 
 Run `uv run pytest` for the unit tests. For integration tests, apply the migrations to a disposable, empty local Supabase stack. Set `TEST_SUPABASE_URL` and `TEST_SUPABASE_SECRET_KEY` to that stack's API URL and secret key. Set `TEST_DATABASE_URL` to the same stack's Postgres connection string for test fixtures and assertions. Run the same test command. The webhook and worker use the Data API during the tests, and email sends are stubbed.

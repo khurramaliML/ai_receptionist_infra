@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings, resolve_retell_secret
-from app.database import active_tenant, record_call
+from app.database import active_tenant, agent_secret_ref, record_call
 from app.models.retell import CallAnalyzedEvent, WebhookAccepted
 from app.services.signature import verify_retell_signature
 
@@ -31,26 +31,29 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
     signature = request.headers.get("x-retell-signature")
     if not signature:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    try:
-        tenant = await run_in_threadpool(active_tenant, settings, tenant_id)
-        secret = await run_in_threadpool(resolve_retell_secret, tenant.retell_secret_ref) if tenant else None
-    except (APIError, httpx.RequestError, ValidationError, OSError) as exc:
-        raise _unavailable(exc) from None
-    if tenant is None or secret is None or not verify_retell_signature(decoded, signature, secret):
-        raise HTTPException(status_code=401, detail="Unauthorized")
 
+    # Use the payload to select the signing key, then verify the original body.
     try:
         payload = json.loads(decoded)
     except (ValueError, RecursionError):
         raise HTTPException(status_code=400, detail="Invalid request") from None
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid request")
+    call = payload.get("call")
+    agent_id = call.get("agent_id") if isinstance(call, dict) else None
+    if not isinstance(agent_id, str) or not 1 <= len(agent_id) <= 255 or "\x00" in agent_id:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        tenant = await run_in_threadpool(active_tenant, settings, tenant_id)
+        ref = await run_in_threadpool(agent_secret_ref, settings, tenant_id, agent_id) if tenant else None
+        secret = await run_in_threadpool(resolve_retell_secret, ref) if ref else None
+    except (APIError, httpx.RequestError, ValidationError, OSError) as exc:
+        raise _unavailable(exc) from None
+    if tenant is None or secret is None or not verify_retell_signature(decoded, signature, secret):
+        raise HTTPException(status_code=401, detail="Unauthorized")
     if payload.get("event") != "call_analyzed":
         return WebhookAccepted(status="accepted")
 
-    call = payload.get("call")
-    if not isinstance(call, dict) or call.get("agent_id") != tenant.retell_agent_id:
-        raise HTTPException(status_code=401, detail="Unauthorized")
     try:
         event = CallAnalyzedEvent.model_validate(payload)
     except ValidationError as exc:

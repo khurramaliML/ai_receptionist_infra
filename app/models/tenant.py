@@ -14,8 +14,6 @@ class Tenant(BaseModel):
     timezone: str
     owner_email: EmailStr
     email_from_name: str = Field(min_length=1, max_length=200)
-    retell_agent_id: str
-    retell_secret_ref: str
     booking_url: str = ""
     reschedule_url: str = ""
     cancellation_url: str = ""
