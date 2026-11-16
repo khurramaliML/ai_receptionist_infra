@@ -14,6 +14,14 @@ from app.supabase_client import admin_database
 from app.values import e164_phone, single_line
 
 
+def client_emails_by_phone(settings: Settings, phone_number: str) -> list[str]:
+    rows = (
+        admin_database(settings).table("clients").select("email")
+        .eq("phone_number", phone_number).limit(2).execute().data
+    )
+    return [row["email"] for row in rows]
+
+
 def active_tenant(settings: Settings, tenant_id: UUID) -> Tenant | None:
     rows = (admin_database(settings).table("tenants").select("*")
             .eq("id", str(tenant_id)).eq("is_active", "true").limit(1).execute().data)
