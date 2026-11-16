@@ -6,6 +6,13 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
+# Environment files
+postman/
+docs/
+
+# Agent Skills
+skills-lock.json
+.agents/
+
 # Tests
 tests/
-postman/

@@ -1,0 +1,8 @@
+**
+!Dockerfile.worker
+!pyproject.toml
+!uv.lock
+!app/
+!app/**
+**/__pycache__/
+**/.env*

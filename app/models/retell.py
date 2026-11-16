@@ -20,6 +20,8 @@ _TEXT_LIMITS = {
     "call_flag": 64,
 }
 
+CALL_ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
+
 
 class CustomAnalysisData(BaseModel):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
@@ -68,7 +70,7 @@ class CustomAnalysisData(BaseModel):
         stripped = value.strip()
         if not stripped:
             return None
-        return stripped[:320]
+        return stripped if len(stripped) <= 320 else None
 
     @field_validator(*_TEXT_LIMITS.keys(), mode="before")
     @classmethod
@@ -107,12 +109,15 @@ class CallAnalysis(BaseModel):
 class RetellCall(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    call_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,128}")]
+    call_id: Annotated[str, Field(pattern=CALL_ID_PATTERN)]
+    agent_id: Annotated[str, Field(min_length=1, max_length=255)]
+    call_status: Annotated[str, Field(max_length=64)] = "unknown"
+    end_timestamp: Annotated[int, Field(ge=0, le=9_999_999_999_999)] | None = None
     start_timestamp: Annotated[int, Field(ge=0, le=9_999_999_999_999)] | None = None
     recording_url: Annotated[str, Field(max_length=2000)] | None = None
     call_analysis: CallAnalysis
 
-    @field_validator("start_timestamp", mode="before")
+    @field_validator("start_timestamp", "end_timestamp", mode="before")
     @classmethod
     def timestamp_or_none(cls, value: object) -> object:
         if value is None or value == "":
