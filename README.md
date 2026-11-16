@@ -11,7 +11,7 @@ cd ai_receptionist_infra
 
 ## What a call produces
 
-Every accepted `call_analyzed` event emails the owner `owner-call-summary.html`. The `request_type` on `call.call_analysis.custom_analysis_data` decides the rest. Matching is case-insensitive.
+Every accepted `call_analyzed` or `chat_analyzed` event queues an owner summary using `owner-call-summary.html`. The `request_type` in `call.call_analysis.custom_analysis_data` or `chat.chat_analysis.custom_analysis_data` decides the rest. Matching is case-insensitive.
 
 | `request_type` | Extra mail | Templates |
 | --- | --- | --- |
@@ -95,7 +95,8 @@ With Supabase CLI 3.x, use `--remote` in place of `--linked` for both push comma
 2. Insert the tenant in Supabase with its name, address, business phone, IANA timezone, owner email, and sender display name. Use international format for clickable business phone links.
 3. Insert a `tenant_workspaces` row with the tenant UUID, workspace name, signing key environment variable name (`secret_key_ref`), and `sender_name`. Set `sender_email` to a Resend-verified address or leave it unset to use `HOST_EMAIL`.
 4. Insert one `tenant_agents` row per agent. Set `id` to the agent ID, `tenant_id` to the tenant UUID, and `workspace_id` to the workspace UUID from the same tenant.
-5. Set each Retell agent's event webhook to `https://YOUR_HOST/webhooks/retell/TENANT_UUID`. The endpoint uses `call.agent_id` and the tenant UUID to find the workspace's signing key reference. It returns `401` for events without an agent ID.
+5. Set each Retell agent's event webhook to `https://YOUR_HOST/webhooks/retell/TENANT_UUID`. Subscribe to `call_analyzed` for Voice Agents and `chat_analyzed` for Chat Agents. The endpoint uses the tenant UUID and `call.agent_id` or `chat.agent_id` to find the workspace's signing key reference. It returns `401` for events without an agent ID.
+6. For a Chat Agent, configure post-chat analysis with the same custom field names used in the email rules above. Chat records use `chat:<chat_id>` in `retell_calls.retell_call_id` so retries reuse the same outbox entries.
 
 ## Run
 

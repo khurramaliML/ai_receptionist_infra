@@ -140,6 +140,24 @@ class CallAnalyzedEvent(BaseModel):
     call: RetellCall
 
 
+class ChatAnalysis(CallAnalysis):
+    call_summary: Annotated[str, Field(validation_alias="chat_summary", max_length=20_000)] = ""
+
+
+class RetellChat(RetellCall):
+    call_id: Annotated[str, Field(validation_alias="chat_id", pattern=CALL_ID_PATTERN)]
+    call_status: Annotated[str, Field(validation_alias="chat_status", max_length=64)] = "unknown"
+    call_analysis: ChatAnalysis = Field(validation_alias="chat_analysis")
+    recording_url: Literal[None] = None
+
+
+class ChatAnalyzedEvent(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    event: Literal["chat_analyzed"]
+    # Normalize chat fields for the existing email and persistence workflow.
+    call: RetellChat = Field(validation_alias="chat")
+
+
 class WebhookAccepted(BaseModel):
     status: Literal["accepted"]
 
