@@ -15,6 +15,8 @@ _TEXT_LIMITS = {
     "previous_appointment_date": 120,
     "previous_appointment_time": 120,
     "previous_appointment_timezone": 80,
+    "cancelled_appointment_date": 120,
+    "cancelled_appointment_time": 120,
     "next_step": 2000,
     "call_score": 32,
     "call_flag": 64,
@@ -41,6 +43,8 @@ class CustomAnalysisData(BaseModel):
     previous_appointment_date: str = ""
     previous_appointment_time: str = ""
     previous_appointment_timezone: str = ""
+    cancelled_appointment_date: str = ""
+    cancelled_appointment_time: str = ""
     next_step: str = ""
     call_score: str = ""
     call_flag: str = ""

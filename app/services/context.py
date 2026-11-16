@@ -47,6 +47,8 @@ def build_context(call: RetellCall, analysis: CustomAnalysisData, tenant: Tenant
         "previous_appointment_date": analysis.previous_appointment_date,
         "previous_appointment_time": analysis.previous_appointment_time,
         "previous_appointment_timezone": analysis.previous_appointment_timezone,
+        "cancelled_appointment_date": analysis.cancelled_appointment_date,
+        "cancelled_appointment_time": analysis.cancelled_appointment_time,
         "booking_details_url": tenant.booking_details_url,
         "reschedule_url": tenant.reschedule_url,
         "cancellation_url": tenant.cancellation_url,
