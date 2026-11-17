@@ -63,7 +63,7 @@ def emails_for_event(
             f"Your appointment at {tenant.name} is confirmed",
             context,
         )
-    elif request_type == "rescheduling":
+    elif request_type == "rescheduling" and analysis.rescheduling_confirmed:
         emails.append(
             _email(
                 "owner",
@@ -81,7 +81,7 @@ def emails_for_event(
             f"Your {tenant.name} appointment has been rescheduled",
             context,
         )
-    elif request_type == "cancellation":
+    elif request_type == "cancellation" and analysis.cancellation_confirmed:
         emails.append(
             _email(
                 "owner",
