@@ -22,7 +22,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 @router.post("/retell/{tenant_id}", response_model=WebhookAccepted)
 async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDep) -> WebhookAccepted:
-    body = await _read_body(request, settings.max_body_bytes)
+    body = await read_limited_body(request, settings.max_body_bytes)
     try:
         decoded = body.decode("utf-8")
     except UnicodeDecodeError:
@@ -81,7 +81,7 @@ def _unavailable(exc: Exception) -> HTTPException:
     return HTTPException(status_code=503, detail="Webhook temporarily unavailable")
 
 
-async def _read_body(request: Request, limit: int) -> bytes:
+async def read_limited_body(request: Request, limit: int) -> bytes:
     content_length = request.headers.get("content-length")
     if content_length and content_length.isascii() and content_length.isdecimal():
         digits = content_length.lstrip("0")
