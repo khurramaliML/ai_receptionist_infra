@@ -45,6 +45,7 @@ def emails_for_event(
     ]
 
     request_type = normalize_request_type(analysis.request_type)
+    changes_confirmed = analysis.rescheduling_confirmed and analysis.cancellation_confirmed
     if request_type == "booking" and analysis.booking_confirmed:
         emails.append(
             _email(
