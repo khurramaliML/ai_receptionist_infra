@@ -30,6 +30,8 @@ class CustomAnalysisData(BaseModel):
 
     request_type: Annotated[str, Field(max_length=64)] | None = None
     booking_confirmed: bool = False
+    rescheduling_confirmed: bool = False
+    cancellation_confirmed: bool = False
     caller_name: str = ""
     caller_phone: str = ""
     caller_email: Annotated[str, Field(max_length=320)] | None = None
@@ -57,7 +59,7 @@ class CustomAnalysisData(BaseModel):
         stripped = value.strip()
         return stripped[:64] if stripped else None
 
-    @field_validator("booking_confirmed", mode="before")
+    @field_validator("booking_confirmed", "rescheduling_confirmed", "cancellation_confirmed", mode="before")
     @classmethod
     def confirmed_flag(cls, value: object) -> bool:
         if isinstance(value, bool):
