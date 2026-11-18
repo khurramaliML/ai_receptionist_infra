@@ -5,13 +5,33 @@ from uuid import UUID
 import phonenumbers
 
 from app.config import Settings
-from app.models.retell import CallAnalyzedEvent
+from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent
 from app.models.tenant import Tenant
 from app.models.workspace import TenantWorkspace
 from app.services.context import normalize_request_type
 from app.services.dispatch import customer_email, emails_for_event
 from app.supabase_client import admin_database
 from app.values import e164_phone, single_line
+
+
+def client_emails_by_phone(settings: Settings, tenant_id: UUID, phone_number: str) -> list[str]:
+    rows = (
+        admin_database(settings).table("clients").select("email")
+        .eq("tenant_id", str(tenant_id)).eq("phone_number", phone_number).limit(2).execute().data
+    )
+    return [row["email"] for row in rows]
+
+
+def active_agent_signing_key_ref(settings: Settings, agent_id: str) -> tuple[UUID, str] | None:
+    rows = (
+        admin_database(settings).table("tenant_agents")
+        .select("tenant_id,tenants!inner(is_active),tenant_workspaces!inner(secret_key_ref)")
+        .eq("id", agent_id).eq("tenants.is_active", "true").limit(1).execute().data
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    return UUID(row["tenant_id"]), row["tenant_workspaces"]["secret_key_ref"]
 
 
 def active_tenant(settings: Settings, tenant_id: UUID) -> Tenant | None:
@@ -27,8 +47,12 @@ def agent_workspace(settings: Settings, tenant_id: UUID, agent_id: str) -> Tenan
     return TenantWorkspace.model_validate(rows[0]["tenant_workspaces"]) if rows else None
 
 
-def record_call(settings: Settings, tenant: Tenant, workspace: TenantWorkspace, event: CallAnalyzedEvent) -> None:
+def record_call(
+    settings: Settings, tenant: Tenant, workspace: TenantWorkspace, event: CallAnalyzedEvent | ChatAnalyzedEvent,
+) -> None:
     call = event.call
+    # A colon cannot occur in a validated voice call ID.
+    record_id = f"chat:{call.call_id}" if event.event == "chat_analyzed" else call.call_id
     analysis = call.call_analysis.custom_analysis_data
     ended_at = (
         datetime.fromtimestamp(call.end_timestamp / 1000, UTC)
@@ -62,7 +86,7 @@ def record_call(settings: Settings, tenant: Tenant, workspace: TenantWorkspace, 
     db.rpc("record_receptionist_call", {
         "p_call": {
             "tenant_id": str(tenant.id),
-            "retell_call_id": call.call_id,
+            "retell_call_id": record_id,
             "booking_confirmed": analysis.booking_confirmed,
             "call_summary": call.call_analysis.call_summary,
             "call_status": call.call_status,

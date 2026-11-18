@@ -15,6 +15,8 @@ _TEXT_LIMITS = {
     "previous_appointment_date": 120,
     "previous_appointment_time": 120,
     "previous_appointment_timezone": 80,
+    "cancelled_appointment_date": 120,
+    "cancelled_appointment_time": 120,
     "next_step": 2000,
     "call_score": 32,
     "call_flag": 64,
@@ -28,6 +30,8 @@ class CustomAnalysisData(BaseModel):
 
     request_type: Annotated[str, Field(max_length=64)] | None = None
     booking_confirmed: bool = False
+    rescheduling_confirmed: bool = False
+    cancellation_confirmed: bool = False
     caller_name: str = ""
     caller_phone: str = ""
     caller_email: Annotated[str, Field(max_length=320)] | None = None
@@ -41,6 +45,8 @@ class CustomAnalysisData(BaseModel):
     previous_appointment_date: str = ""
     previous_appointment_time: str = ""
     previous_appointment_timezone: str = ""
+    cancelled_appointment_date: str = ""
+    cancelled_appointment_time: str = ""
     next_step: str = ""
     call_score: str = ""
     call_flag: str = ""
@@ -53,7 +59,7 @@ class CustomAnalysisData(BaseModel):
         stripped = value.strip()
         return stripped[:64] if stripped else None
 
-    @field_validator("booking_confirmed", mode="before")
+    @field_validator("booking_confirmed", "rescheduling_confirmed", "cancellation_confirmed", mode="before")
     @classmethod
     def confirmed_flag(cls, value: object) -> bool:
         if isinstance(value, bool):
@@ -138,6 +144,24 @@ class CallAnalyzedEvent(BaseModel):
 
     event: Literal["call_analyzed"]
     call: RetellCall
+
+
+class ChatAnalysis(CallAnalysis):
+    call_summary: Annotated[str, Field(validation_alias="chat_summary", max_length=20_000)] = ""
+
+
+class RetellChat(RetellCall):
+    call_id: Annotated[str, Field(validation_alias="chat_id", pattern=CALL_ID_PATTERN)]
+    call_status: Annotated[str, Field(validation_alias="chat_status", max_length=64)] = "unknown"
+    call_analysis: ChatAnalysis = Field(validation_alias="chat_analysis")
+    recording_url: Literal[None] = None
+
+
+class ChatAnalyzedEvent(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    event: Literal["chat_analyzed"]
+    # Normalize chat fields for the existing email and persistence workflow.
+    call: RetellChat = Field(validation_alias="chat")
 
 
 class WebhookAccepted(BaseModel):

@@ -2,7 +2,7 @@ import logging
 
 from pydantic import EmailStr, TypeAdapter, ValidationError
 
-from app.models.retell import CallAnalyzedEvent
+from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent
 from app.models.tenant import Tenant
 from app.services.context import build_context, normalize_request_type
 from app.services.mailer import OutboundEmail
@@ -23,13 +23,15 @@ _CUSTOMER_CANCELLATION = "customer-cancellation.html"
 
 
 def emails_for_event(
-    event: CallAnalyzedEvent, tenant: Tenant, *, saved_email: str | None = None,
+    event: CallAnalyzedEvent | ChatAnalyzedEvent, tenant: Tenant, *, saved_email: str | None = None,
 ) -> list[OutboundEmail]:
     analysis = event.call.call_analysis.custom_analysis_data
     recipient = customer_email(analysis.caller_email)
     context = build_context(event.call, analysis, tenant)
-    caller = single_line(analysis.caller_name, 120) or "Unknown caller"
-    request_label = single_line(analysis.request_type or "", 64) or "call"
+    channel = "chat" if event.event == "chat_analyzed" else "call"
+    context["channel"] = channel
+    caller = single_line(analysis.caller_name, 120) or ("Unknown visitor" if channel == "chat" else "Unknown caller")
+    request_label = single_line(analysis.request_type or "", 64) or channel
     preferred = single_line(analysis.preferred_time, 120)
 
     emails = [
@@ -37,7 +39,7 @@ def emails_for_event(
             "owner",
             tenant.owner_email,
             _SUMMARY,
-            f"Call summary: {caller} — {request_label}",
+            f"{channel.capitalize()} summary: {caller} — {request_label}",
             context,
         )
     ]
@@ -61,7 +63,7 @@ def emails_for_event(
             f"Your appointment at {tenant.name} is confirmed",
             context,
         )
-    elif request_type == "rescheduling":
+    elif request_type == "rescheduling" and analysis.rescheduling_confirmed:
         emails.append(
             _email(
                 "owner",
@@ -79,7 +81,7 @@ def emails_for_event(
             f"Your {tenant.name} appointment has been rescheduled",
             context,
         )
-    elif request_type == "cancellation":
+    elif request_type == "cancellation" and analysis.cancellation_confirmed:
         emails.append(
             _email(
                 "owner",
@@ -102,7 +104,7 @@ def emails_for_event(
 
 def _append_customer(
     emails: list[OutboundEmail],
-    event: CallAnalyzedEvent,
+    event: CallAnalyzedEvent | ChatAnalyzedEvent,
     recipient: str | None,
     template_name: str,
     subject: str,

@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings, resolve_retell_secret
 from app.database import active_tenant, agent_workspace, record_call
-from app.models.retell import CallAnalyzedEvent, WebhookAccepted
+from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent, WebhookAccepted
 from app.services.signature import verify_retell_signature
 
 logger = logging.getLogger(__name__)
@@ -22,7 +22,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 @router.post("/retell/{tenant_id}", response_model=WebhookAccepted)
 async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDep) -> WebhookAccepted:
-    body = await _read_body(request, settings.max_body_bytes)
+    body = await read_limited_body(request, settings.max_body_bytes)
     try:
         decoded = body.decode("utf-8")
     except UnicodeDecodeError:
@@ -39,8 +39,11 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
         raise HTTPException(status_code=400, detail="Invalid request") from None
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid request")
-    call = payload.get("call")
-    agent_id = call.get("agent_id") if isinstance(call, dict) else None
+    event_type = payload.get("event")
+    is_chat = isinstance(event_type, str) and event_type.startswith("chat_")
+    activity_key = "chat" if is_chat or (event_type == "transcript_updated" and "call" not in payload) else "call"
+    activity = payload.get(activity_key)
+    agent_id = activity.get("agent_id") if isinstance(activity, dict) else None
     if not isinstance(agent_id, str) or not 1 <= len(agent_id) <= 255 or "\x00" in agent_id:
         raise HTTPException(status_code=401, detail="Unauthorized")
     try:
@@ -51,14 +54,16 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
         raise _unavailable(exc) from None
     if tenant is None or workspace is None or secret is None or not verify_retell_signature(decoded, signature, secret):
         raise HTTPException(status_code=401, detail="Unauthorized")
-    if payload.get("event") != "call_analyzed":
+    if event_type not in ("call_analyzed", "chat_analyzed"):
         return WebhookAccepted(status="accepted")
 
     try:
-        event = CallAnalyzedEvent.model_validate(payload)
+        event_model = ChatAnalyzedEvent if is_chat else CallAnalyzedEvent
+        event = event_model.model_validate(payload)
     except ValidationError as exc:
         logger.warning("retell_event_invalid tenant_id=%s error_count=%s", tenant_id, exc.error_count())
-        raise HTTPException(status_code=400, detail="Invalid call report") from None
+        detail = "Invalid chat report" if is_chat else "Invalid call report"
+        raise HTTPException(status_code=400, detail=detail) from None
 
     try:
         await run_in_threadpool(record_call, settings, tenant, workspace, event)
@@ -76,7 +81,7 @@ def _unavailable(exc: Exception) -> HTTPException:
     return HTTPException(status_code=503, detail="Webhook temporarily unavailable")
 
 
-async def _read_body(request: Request, limit: int) -> bytes:
+async def read_limited_body(request: Request, limit: int) -> bytes:
     content_length = request.headers.get("content-length")
     if content_length and content_length.isascii() and content_length.isdecimal():
         digits = content_length.lstrip("0")
