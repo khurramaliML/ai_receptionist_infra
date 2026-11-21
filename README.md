@@ -104,7 +104,7 @@ Configure a Retell custom function named `fetch_email_by_phone_number` with meth
 
 Retell request signing authenticates the tool call. Caller verification is a separate step if a workflow discloses a stored email to the caller. [Retell custom function setup](https://docs.retellai.com/build/single-multi-prompt/custom-function)
 
-## Run
+## Run the service
 
 Run the API and the worker as separate supervised processes from the repository root.
 
