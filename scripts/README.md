@@ -1,14 +1,15 @@
 # Business profile extractor (`scripts/`)
 
-Standalone command line tool. It takes one website URL, researches the business with OpenAI web
-search, stores the complete profile as JSON, and writes one knowledge base text file per service for
-the receptionist.
+Standalone command line tool. It takes one or more website URLs, researches the business with OpenAI
+web search, stores the complete profile as JSON, and writes one knowledge base text file per service
+for the receptionist.
 
 ```
-python main.py --url <url>
-        ->  validate the URL
+python main.py --url <url> [<url> ...]
+        ->  validate the URL(s)
         ->  research the business (OpenAI web search)
         ->  scripts/profiles/<business-name>.json
+        ->  scripts/profiles/<business-name>-agent-config.md (name, hours, services, prices, FAQs)
         ->  scripts/kb/<service-title>.txt (one file per service)
 ```
 
@@ -79,8 +80,17 @@ or from the repository root:
 python scripts/main.py --url https://example.com
 ```
 
-`--url` is required and must be an `http` or `https` URL. An invalid or missing URL prints a clear
-message and exits with code 2.
+`--url` is required and takes one or more `http` or `https` URLs. The first is the primary source and
+supplies the stored `source_url`; the extra URLs are handed to the model as additional seed pages to
+open, which helps when a key page is hard to reach through link discovery alone:
+
+```bash
+python main.py --url https://www.example.com/ https://www.example.com/services/medical-facials/
+```
+
+All URLs are validated independently; an invalid or missing URL prints a clear message and exits with
+code 2. Keep the extra URLs on the same site: the web search stays restricted to the hosts you pass,
+and a URL on another domain is ignored by the search filter.
 
 On success the script prints where the files were written:
 
@@ -105,6 +115,23 @@ Duplicate: no
 
 ## Output files
 
+The research prompt preserves published hours even when sources disagree. Each day keeps branch
+labels and, for conflicting schedules, page labels such as `homepage footer` and `contact page`.
+`Not available` means no hours were published for that day or branch.
+
+`prices` includes published fixed prices, starting prices, ranges, per-unit rates, packages,
+membership rates, and promotions, with their units, branch, eligibility, and dates when stated.
+Multiple options for a service share one entry; conflicting prices retain page labels, and historical
+or expired offers are marked accordingly. The same details appear in the service's knowledge base.
+Source URLs remain in `citations`.
+
+Test the two businesses in separate runs (multiple seed URLs in one run describe the same business):
+
+```bash
+python scripts/main.py --url https://www.tribecamedspa.com/
+python scripts/main.py --url https://www.perfectmedspa.com/
+```
+
 `scripts/profiles/<business-name>.json` holds the request metadata followed by the complete profile
 (the hours array is abbreviated below). Its `knowledge_base` field embeds each entry's `title` and
 `content`, never file names, FAQs, prices, or other profile fields:
@@ -115,7 +142,7 @@ Duplicate: no
   "source_url": "https://example.com/",
   "research_url": "https://example.com/",
   "business_name": "Example Domain",
-  "working_hours": [["Monday", "Closed"], "... six more days"],
+  "working_hours": ["Monday 9:00 AM to 6:00 PM", "... six more days"],
   "services": ["Example Service"],
   "prices": [],
   "faqs": [],
@@ -163,15 +190,22 @@ empty list.
 Everything logs through the `scripts.service` logger: routine progress at `INFO`, problems at
 `WARNING` or `ERROR`. Lines include `business_profile_request`, `business_profile_dir_ready`,
 `business_profile_duplicate`, `business_profile_json_stored`, `business_profile_kb_stored`,
-`business_profile_stored`, plus `business_profile_dir_failed` / `business_profile_write_failed` on
-storage errors.
+`business_profile_stored`, `business_profile_response` (elapsed time and token usage), and
+`business_profile_search_usage` (the number of `web_search_call` items returned per request), plus
+`business_profile_dir_failed` / `business_profile_write_failed` on storage errors.
+
+For example: `business_profile_search_usage model=gpt-6-luna web_search_calls=12`.
+This counts all web search tool actions, including searches, page opens, and finds, rather than
+citations or unique pages. Chat Completions search models log `web_search_calls=unknown` because
+their responses do not expose individual web search calls. Failed requests without a returned
+response have no count.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
 | `error: OPENAI_API_KEY is not set` (exit 3) | `OPENAI_API_KEY` is unset or blank. Add it to `scripts/.env` or export it, then retry. |
-| `error: ... is not a valid http(s) URL` (exit 2) | The `--url` value is missing a scheme or malformed. Pass a full `http(s)` URL. |
+| `error: ... is not a valid http(s) URL` (exit 2) | One of the `--url` values is missing a scheme or malformed. Pass full `http(s)` URLs. |
 | `error: business profile extraction failed (...)` (exit 4) | Upstream failure, timeout, or an unusable model response. Inspect `business_profile_upstream_failed`, `business_profile_invalid`, or `business_profile_transport_failed`. |
 | `error: could not store the business profile (...)` (exit 5) | Directory or file write failed. Check `PROFILES_DIR`/`KB_DIR` permissions and the `business_profile_dir_failed` log. |
 | Files updated but the summary says `Duplicate: yes` | Expected: the same business name refreshes its own files. |

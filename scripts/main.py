@@ -3,6 +3,10 @@
 Research a spa website and write its profile and knowledge base:
 
     python main.py --url https://example.com
+    python main.py --url https://example.com https://example.com/services
+
+The first URL is the primary source; any further URLs are extra seed pages the model should open as
+well, which is useful when a key page is hard to reach through link discovery alone.
 
 The script is self-contained and only needs the third party packages listed in README.md plus an
 OpenAI API key (see scripts/.env.example). It writes its output next to this file under
@@ -65,15 +69,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--url",
         required=True,
+        nargs="+",
         type=parse_url,
         metavar="URL",
-        help="Public http(s) website URL to profile.",
+        help="One or more public http(s) website URLs to profile. The first is the primary source; extra URLs are opened as additional seed pages.",
     )
     return parser
 
 
-async def _extract(url: str) -> BusinessProfileResult:
-    return await generate_business_profile(url, get_settings())
+async def _extract(urls: list[str]) -> BusinessProfileResult:
+    return await generate_business_profile(urls, get_settings())
 
 
 def main(argv: list[str] | None = None) -> int:
