@@ -14,5 +14,9 @@ docs/
 skills-lock.json
 .agents/
 
+# Business profile service output
+scripts/profiles/
+scripts/kb/
+
 # Tests
 tests/
