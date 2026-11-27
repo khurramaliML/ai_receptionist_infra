@@ -14,6 +14,7 @@ from app.config import Settings, get_settings, resolve_retell_secret
 from app.database import active_tenant, agent_workspace, record_call
 from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent, WebhookAccepted
 from app.services.signature import verify_retell_signature
+from app.worker import drain
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -73,6 +74,10 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
         raise HTTPException(status_code=503, detail="Webhook temporarily unavailable") from None
     except (APIError, httpx.RequestError) as exc:
         raise _unavailable(exc) from None
+    try:
+        await drain(max_seconds=8, settings=settings)
+    except Exception:
+        logger.exception("email_drain_failed tenant_id=%s", tenant_id)
     return WebhookAccepted(status="accepted")
 
 
