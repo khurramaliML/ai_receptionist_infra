@@ -167,30 +167,51 @@ def finish_delivery(settings: Settings, row: dict, result: SendResult) -> None:
                row["id"], row["attempt_count"], status, reason, result.error)
 
 
-async def run_worker() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
-    settings = get_settings()
+CLAIM_BUDGET_FLOOR = 1.0
+
+
+async def drain(max_seconds: float, *, settings: Settings | None = None) -> int:
+    settings = settings or get_settings()
+    deadline = monotonic() + max_seconds
+    processed = 0
     transient_errors: deque[float] = deque(maxlen=3)
     last_provider_alert = float("-inf")
     async with httpx.AsyncClient(timeout=10.0) as client:
         while True:
+            if deadline - monotonic() < CLAIM_BUDGET_FLOOR:
+                break
             try:
                 row = claim_delivery(settings)
-                if row:
-                    result = await send_email(client, settings, row)
-                    if result.error in {"http_401", "http_403", "daily_quota_exceeded", "monthly_quota_exceeded"}:
-                        logger.error("email_provider_alert delivery_id=%s error=%s", row["id"], result.error)
-                    if result.retryable and result.error != "claim_expired":
-                        now = monotonic()
-                        transient_errors.append(now)
-                        if len(transient_errors) == 3 and now - transient_errors[0] < 300 and now - last_provider_alert >= 300:
-                            logger.error("email_provider_alert error=repeated_transient_failures")
-                            last_provider_alert = now
-                    finish_delivery(settings, row, result)
-                    await asyncio.sleep(1 / settings.email_worker_requests_per_second)
-                    continue
+                if not row:
+                    break
+                result = await send_email(client, settings, row)
+                if result.error in {"http_401", "http_403", "daily_quota_exceeded", "monthly_quota_exceeded"}:
+                    logger.error("email_provider_alert delivery_id=%s error=%s", row["id"], result.error)
+                if result.retryable and result.error != "claim_expired":
+                    now = monotonic()
+                    transient_errors.append(now)
+                    if len(transient_errors) == 3 and now - transient_errors[0] < 300 and now - last_provider_alert >= 300:
+                        logger.error("email_provider_alert error=repeated_transient_failures")
+                        last_provider_alert = now
+                finish_delivery(settings, row, result)
+                processed += 1
+                rate_delay = 1 / settings.email_worker_requests_per_second
+                if deadline - monotonic() <= rate_delay:
+                    break
+                await asyncio.sleep(rate_delay)
             except (APIError, httpx.RequestError) as exc:
                 logger.error("email_worker_database_error error_class=%s", type(exc).__name__)
+                break
+    return processed
+
+
+async def run_worker() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    settings = get_settings()
+    while True:
+        # Local/daemon loop: drain in long slices, then idle-poll like the old worker.
+        processed = await drain(max_seconds=3600, settings=settings)
+        if processed == 0:
             await asyncio.sleep(2)
 
 

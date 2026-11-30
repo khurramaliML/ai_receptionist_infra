@@ -13,6 +13,7 @@ docs/
 # Agent Skills
 skills-lock.json
 .agents/
+.cursor/
 
 # Business profile service output
 scripts/profiles/
