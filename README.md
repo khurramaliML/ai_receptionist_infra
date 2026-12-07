@@ -16,9 +16,12 @@ Every accepted `call_analyzed` or `chat_analyzed` event queues an owner summary 
 | `request_type` | Extra mail | Templates |
 | --- | --- | --- |
 | `booking`, and `booking_confirmed` is true | Owner and customer | `owner-notification.html`, `customer-confirmation.html` |
-| `rescheduling` | Owner and customer | `owner-reschedule.html`, `customer-reschedule.html` |
-| `cancellation` | Owner and customer | `owner-cancellation.html`, `customer-cancellation.html` |
+| `booking`, and `booking_failed` is true | Owner booking only. The summary subject starts with `[Important]`. The owner subject starts with `[Booking Request]`. Both show a red Failed label. | `owner-call-summary-failed.html`, `owner-notification-failed.html` |
+| `rescheduling`, and `rescheduling_confirmed` is true | Owner and customer | `owner-reschedule.html`, `customer-reschedule.html` |
+| `cancellation`, and `cancellation_confirmed` is true | Owner and customer | `owner-cancellation.html`, `customer-cancellation.html` |
 | Anything else | Owner summary only | `owner-call-summary.html` |
+
+A confirmed booking wins when `booking_failed` is also true. The text after `[Booking Request]` is the same subject used for a successful booking. Customer mail is not sent for a failed booking.
 
 Customer mail requires a valid email address. For rescheduling and cancellation, the service can look up a saved address by phone within the tenant. Confirmed bookings save a client when both the phone and email are valid.
 
