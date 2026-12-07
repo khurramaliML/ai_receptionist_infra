@@ -25,7 +25,8 @@ class ClientLookupArgs(BaseModel):
 
 
 class ClientLookupResponse(BaseModel):
-    email: str
+    found: bool
+    email: str | None = None
     name: str | None = None
 
 
@@ -77,17 +78,25 @@ async def client_details_lookup(
 
     try:
         contacts = await run_in_threadpool(client_contacts_by_phone, settings, tenant_id, phone_number)
-    except (APIError, httpx.RequestError) as exc:
+    except APIError as exc:
+        raise _client_not_returned(exc) from None
+    except httpx.RequestError as exc:
         raise _lookup_unavailable(exc) from None
+
+    response.headers["Cache-Control"] = "no-store"
     if not contacts:
-        raise HTTPException(status_code=404, detail="Client not found")
+        return ClientLookupResponse(found=False)
     if len(contacts) > 1:
         raise HTTPException(status_code=409, detail="Phone number matches multiple client records")
 
-    response.headers["Cache-Control"] = "no-store"
     stored_name = contacts[0].get("name")
     name = stored_name.strip() if isinstance(stored_name, str) and stored_name.strip() else None
-    return ClientLookupResponse(email=contacts[0]["email"], name=name)
+    return ClientLookupResponse(found=True, email=contacts[0]["email"], name=name)
+
+
+def _client_not_returned(exc: APIError) -> HTTPException:
+    logger.error("client_lookup_not_returned error_class=%s error_code=%s", type(exc).__name__, exc.code)
+    return HTTPException(status_code=404, detail="Client not returned")
 
 
 def _lookup_unavailable(exc: Exception) -> HTTPException:

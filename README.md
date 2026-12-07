@@ -100,7 +100,7 @@ With Supabase CLI 3.x, use `--remote` in place of `--linked` for both push comma
 
 ### Retell email lookup
 
-Configure a Retell custom function named `client_details_lookup` with method `POST` and URL `https://YOUR_HOST/tools/clients/lookup`. Leave **Payload: args only** off and define the required string parameter `phone_number`. Retell sends the agent ID and phone number in the signed body. The service uses the registered agent to find its workspace signing key and looks up the phone number within that agent's tenant. The response contains `email` and `name`. `name` is null when the saved client has no name.
+Configure a Retell custom function named `client_details_lookup` with method `POST` and URL `https://YOUR_HOST/tools/clients/lookup`. Leave **Payload: args only** off and define the required string parameter `phone_number`. Retell sends the agent ID and phone number in the signed body. The service uses the registered agent to find its workspace signing key and looks up the phone number within that agent's tenant. A completed lookup returns HTTP 200. The body contains `found`, `email`, and `name`. `found` is false and `email` and `name` are null when that phone number is not registered yet. `name` is null when the saved client has no name. A database error that returns no client is HTTP 404 with detail `Client not returned` and is logged as `client_lookup_not_returned`.
 
 Retell request signing authenticates the tool call. Caller verification is a separate step if a workflow discloses a stored email to the caller. [Retell custom function setup](https://docs.retellai.com/build/single-multi-prompt/custom-function)
 
