@@ -86,8 +86,6 @@ async def client_details_lookup(
     response.headers["Cache-Control"] = "no-store"
     if not contacts:
         return ClientLookupResponse(found=False)
-    if len(contacts) > 1:
-        raise HTTPException(status_code=409, detail="Phone number matches multiple client records")
 
     stored_name = contacts[0].get("name")
     name = stored_name.strip() if isinstance(stored_name, str) and stored_name.strip() else None

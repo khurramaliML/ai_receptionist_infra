@@ -19,7 +19,7 @@ def client_contacts_by_phone(
 ) -> list[dict[str, str | None]]:
     return (
         admin_database(settings).table("clients").select("name,email")
-        .eq("tenant_id", str(tenant_id)).eq("phone_number", phone_number).limit(2).execute().data
+        .eq("tenant_id", str(tenant_id)).eq("phone_number", phone_number).execute().data
     )
 
 
@@ -27,7 +27,7 @@ def active_agent_signing_key_ref(settings: Settings, agent_id: str) -> tuple[UUI
     rows = (
         admin_database(settings).table("tenant_agents")
         .select("tenant_id,tenants!inner(is_active),tenant_workspaces!inner(secret_key_ref)")
-        .eq("id", agent_id).eq("tenants.is_active", "true").limit(1).execute().data
+        .eq("id", agent_id).eq("tenants.is_active", "true").execute().data
     )
     if not rows:
         return None
@@ -37,14 +37,14 @@ def active_agent_signing_key_ref(settings: Settings, agent_id: str) -> tuple[UUI
 
 def active_tenant(settings: Settings, tenant_id: UUID) -> Tenant | None:
     rows = (admin_database(settings).table("tenants").select("*")
-            .eq("id", str(tenant_id)).eq("is_active", "true").limit(1).execute().data)
+            .eq("id", str(tenant_id)).eq("is_active", "true").execute().data)
     return Tenant.model_validate(rows[0]) if rows else None
 
 
 def agent_workspace(settings: Settings, tenant_id: UUID, agent_id: str) -> TenantWorkspace | None:
     rows = (admin_database(settings).table("tenant_agents")
             .select("tenant_workspaces!inner(secret_key_ref,sender_name,sender_email)")
-            .eq("id", agent_id).eq("tenant_id", str(tenant_id)).limit(1).execute().data)
+            .eq("id", agent_id).eq("tenant_id", str(tenant_id)).execute().data)
     return TenantWorkspace.model_validate(rows[0]["tenant_workspaces"]) if rows else None
 
 
@@ -77,7 +77,7 @@ def record_call(
     saved_email = None
     if request_type in ("rescheduling", "cancellation") and email is None and phone:
         contacts = (db.table("clients").select("email").eq("tenant_id", str(tenant.id))
-                    .eq("phone_number", phone).limit(1).execute().data)
+                    .eq("phone_number", phone).execute().data)
         if contacts:
             saved_email = contacts[0]["email"]
 
