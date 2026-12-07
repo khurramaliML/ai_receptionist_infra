@@ -2,7 +2,7 @@ import logging
 
 from pydantic import EmailStr, TypeAdapter, ValidationError
 
-from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent
+from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent, CustomAnalysisData
 from app.models.tenant import Tenant
 from app.services.context import build_context, normalize_request_type
 from app.services.mailer import OutboundEmail
@@ -14,7 +14,9 @@ logger = logging.getLogger(__name__)
 _email_adapter = TypeAdapter(EmailStr)
 
 _SUMMARY = "owner-call-summary.html"
+_SUMMARY_FAILED = "owner-call-summary-failed.html"
 _OWNER_BOOKING = "owner-notification.html"
+_OWNER_BOOKING_FAILED = "owner-notification-failed.html"
 _CUSTOMER_BOOKING = "customer-confirmation.html"
 _OWNER_RESCHEDULE = "owner-reschedule.html"
 _CUSTOMER_RESCHEDULE = "customer-reschedule.html"
@@ -34,17 +36,19 @@ def emails_for_event(
     request_label = single_line(analysis.request_type or "", 64) or channel
     preferred = single_line(analysis.preferred_time, 120)
 
+    request_type = normalize_request_type(analysis.request_type)
+    failed = _request_failed(request_type, analysis)
+    summary_subject = f"{channel.capitalize()} summary: {caller} — {request_label}"
     emails = [
         _email(
             "owner",
             tenant.owner_email,
-            _SUMMARY,
-            f"{channel.capitalize()} summary: {caller} — {request_label}",
+            _SUMMARY_FAILED if failed else _SUMMARY,
+            f"Important: {summary_subject}" if failed else summary_subject,
             context,
         )
     ]
 
-    request_type = normalize_request_type(analysis.request_type)
     if request_type == "booking" and analysis.booking_confirmed:
         emails.append(
             _email(
@@ -62,6 +66,16 @@ def emails_for_event(
             _CUSTOMER_BOOKING,
             f"Your appointment at {tenant.name} is confirmed",
             context,
+        )
+    elif request_type == "booking" and analysis.booking_failed:
+        emails.append(
+            _email(
+                "owner",
+                tenant.owner_email,
+                _OWNER_BOOKING_FAILED,
+                f"[Booking Request] New booking: {caller} — {preferred}",
+                context,
+            )
         )
     elif request_type == "rescheduling" and analysis.rescheduling_confirmed:
         emails.append(
@@ -100,6 +114,12 @@ def emails_for_event(
             context,
         )
     return emails
+
+
+def _request_failed(request_type: str | None, analysis: CustomAnalysisData) -> bool:
+    if request_type == "booking":
+        return analysis.booking_failed and not analysis.booking_confirmed
+    return False
 
 
 def _append_customer(
