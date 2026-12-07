@@ -16,9 +16,12 @@ Every accepted `call_analyzed` or `chat_analyzed` event queues an owner summary 
 | `request_type` | Extra mail | Templates |
 | --- | --- | --- |
 | `booking`, and `booking_confirmed` is true | Owner and customer | `owner-notification.html`, `customer-confirmation.html` |
-| `rescheduling` | Owner and customer | `owner-reschedule.html`, `customer-reschedule.html` |
-| `cancellation` | Owner and customer | `owner-cancellation.html`, `customer-cancellation.html` |
+| `booking`, and `booking_failed` is true | Owner booking only. The summary subject starts with `Important:`. The owner subject starts with `[Booking Request]`. Both show a red Failed label. | `owner-call-summary-failed.html`, `owner-notification-failed.html` |
+| `rescheduling`, and `rescheduling_confirmed` is true | Owner and customer | `owner-reschedule.html`, `customer-reschedule.html` |
+| `cancellation`, and `cancellation_confirmed` is true | Owner and customer | `owner-cancellation.html`, `customer-cancellation.html` |
 | Anything else | Owner summary only | `owner-call-summary.html` |
+
+A confirmed booking wins when `booking_failed` is also true. The text after `[Booking Request]` is the same subject used for a successful booking. Customer mail is not sent for a failed booking.
 
 Customer mail requires a valid email address. For rescheduling and cancellation, the service can look up a saved address by phone within the tenant. Confirmed bookings save a client when both the phone and email are valid.
 
@@ -69,7 +72,7 @@ Python code can import `create_user_client()` and `create_admin_client()` from `
 
 ## Database migrations
 
-The migrations create tenants, clients, Retell calls, the email outbox, tenant agents, and tenant workspaces. The workspace migration groups existing agents by tenant and signing key reference, copies the tenant name and sender display name to each workspace, and links each agent to its workspace before dropping `tenant_agents.retell_secret_ref`. The migration leaves `sender_email` unset so existing workspaces inherit `HOST_EMAIL`. Apply the migration before deploying the workspace-aware webhook. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims.
+The migrations create tenants, clients, Retell calls, the email outbox, tenant agents, and tenant workspaces. A later migration adds `clients.name` for the caller's personal name in the USA or Canada and stores that name when a confirmed booking creates the client row. The workspace migration groups existing agents by tenant and signing key reference, copies the tenant name and sender display name to each workspace, and links each agent to its workspace before dropping `tenant_agents.retell_secret_ref`. The migration leaves `sender_email` unset so existing workspaces inherit `HOST_EMAIL`. Apply the migration before deploying the workspace-aware webhook. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims.
 
 With Docker running, replay the migrations on a fresh local database from the repository root. The reset discards local database changes and data.
 
@@ -100,7 +103,7 @@ With Supabase CLI 3.x, use `--remote` in place of `--linked` for both push comma
 
 ### Retell email lookup
 
-Configure a Retell custom function named `fetch_email_by_phone_number` with method `POST` and URL `https://YOUR_HOST/tools/email`. Leave **Payload: args only** off and define the required string parameter `phone_number`. Retell sends the agent ID and phone number in the signed body. The service uses the registered agent to find its workspace signing key and looks up the phone number within that agent's tenant. The response contains the `email` field.
+Configure a Retell custom function named `client_details_lookup` with method `POST` and URL `https://YOUR_HOST/tools/clients/lookup`. Leave **Payload: args only** off and define the required string parameter `phone_number`. Retell sends the agent ID and phone number in the signed body. The service uses the registered agent to find its workspace signing key and looks up the phone number within that agent's tenant. The response contains `email` and `name`. `name` is null when the saved client has no name.
 
 Retell request signing authenticates the tool call. Caller verification is a separate step if a workflow discloses a stored email to the caller. [Retell custom function setup](https://docs.retellai.com/build/single-multi-prompt/custom-function)
 
