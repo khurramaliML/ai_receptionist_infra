@@ -14,13 +14,12 @@ from app.supabase_client import admin_database
 from app.values import e164_phone, single_line
 
 
-def client_contacts_by_phone(
-    settings: Settings, tenant_id: UUID, phone_number: str,
-) -> list[dict[str, str | None]]:
-    return (
-        admin_database(settings).table("clients").select("name,email")
+def client_emails_by_phone(settings: Settings, tenant_id: UUID, phone_number: str) -> list[str]:
+    rows = (
+        admin_database(settings).table("clients").select("email")
         .eq("tenant_id", str(tenant_id)).eq("phone_number", phone_number).limit(2).execute().data
     )
+    return [row["email"] for row in rows]
 
 
 def active_agent_signing_key_ref(settings: Settings, agent_id: str) -> tuple[UUID, str] | None:
@@ -62,11 +61,9 @@ def record_call(
     request_type = normalize_request_type(analysis.request_type)
     phone = _contact_phone(analysis.caller_phone)
     email = customer_email(analysis.caller_email)
-    name = single_line(analysis.caller_name, 200)
     notification_data = analysis.model_dump()
     notification_data.update(
         request_type=request_type,
-        caller_name=name,
         caller_email=email,
         caller_phone_e164=phone,
         start_timestamp=call.start_timestamp,

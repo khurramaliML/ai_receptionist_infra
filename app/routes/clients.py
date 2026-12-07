@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings, resolve_retell_secret
-from app.database import active_agent_signing_key_ref, client_contacts_by_phone
+from app.database import active_agent_signing_key_ref, client_emails_by_phone
 from app.routes.webhook import read_limited_body
 from app.services.signature import verify_retell_signature
 from app.values import e164_phone
@@ -17,24 +17,23 @@ from app.values import e164_phone
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/tools", tags=["tools"])
 SettingsDep = Annotated[Settings, Depends(get_settings)]
-CLIENT_LOOKUP_TOOL = "client_details_lookup"
+EMAIL_LOOKUP_TOOL = "fetch_email_by_phone_number"
 
 
-class ClientLookupArgs(BaseModel):
+class EmailLookupArgs(BaseModel):
     phone_number: str = Field(min_length=1, max_length=64)
 
 
-class ClientLookupResponse(BaseModel):
+class EmailLookupResponse(BaseModel):
     email: str
-    name: str | None = None
 
 
-@router.post("/clients/lookup", operation_id=CLIENT_LOOKUP_TOOL)
-async def client_details_lookup(
+@router.post("/email", operation_id=EMAIL_LOOKUP_TOOL)
+async def fetch_email_by_phone_number(
     request: Request,
     response: Response,
     settings: SettingsDep,
-) -> ClientLookupResponse:
+) -> EmailLookupResponse:
     signature = request.headers.get("x-retell-signature")
     if not signature or len(signature) > 256:
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -64,10 +63,10 @@ async def client_details_lookup(
 
     if secret is None or not verify_retell_signature(raw_body, signature, secret):
         raise HTTPException(status_code=401, detail="Unauthorized")
-    if payload.get("name") != CLIENT_LOOKUP_TOOL:
+    if payload.get("name") != EMAIL_LOOKUP_TOOL:
         raise HTTPException(status_code=403, detail="Forbidden")
     try:
-        args = ClientLookupArgs.model_validate(payload.get("args"))
+        args = EmailLookupArgs.model_validate(payload.get("args"))
     except ValidationError:
         raise HTTPException(status_code=422, detail="Invalid tool arguments") from None
 
@@ -76,20 +75,18 @@ async def client_details_lookup(
         raise HTTPException(status_code=422, detail="Use an international phone number with a country code")
 
     try:
-        contacts = await run_in_threadpool(client_contacts_by_phone, settings, tenant_id, phone_number)
+        emails = await run_in_threadpool(client_emails_by_phone, settings, tenant_id, phone_number)
     except (APIError, httpx.RequestError) as exc:
         raise _lookup_unavailable(exc) from None
-    if not contacts:
-        raise HTTPException(status_code=404, detail="Client not found")
-    if len(contacts) > 1:
+    if not emails:
+        raise HTTPException(status_code=404, detail="Email not found")
+    if len(emails) > 1:
         raise HTTPException(status_code=409, detail="Phone number matches multiple client records")
 
     response.headers["Cache-Control"] = "no-store"
-    stored_name = contacts[0].get("name")
-    name = stored_name.strip() if isinstance(stored_name, str) and stored_name.strip() else None
-    return ClientLookupResponse(email=contacts[0]["email"], name=name)
+    return EmailLookupResponse(email=emails[0])
 
 
 def _lookup_unavailable(exc: Exception) -> HTTPException:
-    logger.error("client_lookup_unavailable error_class=%s", type(exc).__name__)
-    return HTTPException(status_code=503, detail="Client lookup temporarily unavailable")
+    logger.error("email_lookup_unavailable error_class=%s", type(exc).__name__)
+    return HTTPException(status_code=503, detail="Email lookup temporarily unavailable")
