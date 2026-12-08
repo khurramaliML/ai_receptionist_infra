@@ -44,7 +44,7 @@ def emails_for_event(
             "owner",
             tenant.owner_email,
             _SUMMARY_FAILED if failed else _SUMMARY,
-            f"[ Important ] {summary_subject}" if failed else summary_subject,
+            f"[Action Required] {summary_subject}" if failed else summary_subject,
             context,
         )
     ]
