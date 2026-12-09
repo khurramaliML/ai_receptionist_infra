@@ -43,7 +43,7 @@ def active_tenant(settings: Settings, tenant_id: UUID) -> Tenant | None:
 
 def agent_workspace(settings: Settings, tenant_id: UUID, agent_id: str) -> TenantWorkspace | None:
     rows = (admin_database(settings).table("tenant_agents")
-            .select("tenant_workspaces!inner(secret_key_ref,sender_name,sender_email)")
+            .select("tenant_workspaces!inner(id,secret_key_ref,sender_name,sender_email)")
             .eq("id", agent_id).eq("tenant_id", str(tenant_id)).execute().data)
     return TenantWorkspace.model_validate(rows[0]["tenant_workspaces"]) if rows else None
 
@@ -95,6 +95,8 @@ def record_call(
             "call_status": call.call_status,
             "ended_at": ended_at.isoformat() if ended_at is not None else None,
             "notification_data": notification_data,
+            "disconnection_reason": call.disconnection_reason,
+            "workspace_id": str(workspace.id),
         },
         "p_jobs": [
             {"email_kind": job.template_name, "recipient_role": job.recipient_role,

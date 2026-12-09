@@ -210,3 +210,43 @@ response have no count.
 | `error: could not store the business profile (...)` (exit 5) | Directory or file write failed. Check `PROFILES_DIR`/`KB_DIR` permissions and the `business_profile_dir_failed` log. |
 | Files updated but the summary says `Duplicate: yes` | Expected: the same business name refreshes its own files. |
 | Old profile still has old facts | The extractor reports only what the live site publishes. Re-run with the URL to refresh. |
+
+## Weekly report
+
+`scripts/weekly_report.py` counts one workspace's calls for a local week. It imports the main `app` package and reads settings from the repository root `.env` and the process environment. Run it from the repository root. Dates are local days in the tenant timezone: the start is inclusive and the end is exclusive. Omit both dates to use the last completed Monday–Sunday week. Omit `--end-date` to use seven days after `--start-date`.
+
+```bash
+python scripts/weekly_report.py --tenant-id TENANT_UUID --workspace-id WORKSPACE_UUID --start-date YYYY-MM-DD
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--tenant-id` | Tenant UUID |
+| `--workspace-id` | Workspace UUID for that tenant |
+| `--start-date` | First local day, inclusive, as `YYYY-MM-DD`. Optional |
+| `--end-date` | Local end day, exclusive, as `YYYY-MM-DD`. Optional; requires `--start-date` |
+
+On success the script prints the client name, timezone, week range, business hours, and these counts. Missing business hours or a missing timezone is an error and does not print `After Hours Calls Received: 0`.
+
+```
+client: Client Name
+tenant: TENANT_UUID
+workspace: WORKSPACE_UUID
+timezone: America/New_York
+week: YYYY-MM-DD 00:00 to YYYY-MM-DD 00:00 America/New_York (start inclusive, end exclusive)
+business_hours: mon 09:00-17:00; tue 09:00-17:00; wed 09:00-17:00; thu 09:00-17:00; fri 09:00-17:00; sat closed; sun closed (opening buffer 5 min)
+Total Calls Answered: 0
+After Hours Calls Received: 0
+Total Bookings: 0
+Successful Call Transfers: 0
+Unclassified Calls: 0
+```
+
+A week where `disconnection_reason` is missing or null on every call prints `warning: disconnection_reason is missing or null for every call this week`. `bookings` or `transfers` greater than `answered` prints a warning too.
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Counts printed |
+| `1` | Tenant, workspace, business hours, or timezone missing, or the report query failed |
+| `2` | Bad arguments |
+| `3` | Configuration problem, for example a missing `SUPABASE_URL` |

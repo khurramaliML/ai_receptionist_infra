@@ -128,6 +128,7 @@ class RetellCall(BaseModel):
     end_timestamp: Annotated[int, Field(ge=0, le=9_999_999_999_999)] | None = None
     start_timestamp: Annotated[int, Field(ge=0, le=9_999_999_999_999)] | None = None
     recording_url: Annotated[str, Field(max_length=2000)] | None = None
+    disconnection_reason: Annotated[str, Field(max_length=64)] | None = None
     call_analysis: CallAnalysis
 
     @field_validator("start_timestamp", "end_timestamp", mode="before")
@@ -144,6 +145,14 @@ class RetellCall(BaseModel):
             return None
         stripped = value.strip()
         return stripped[:2000] if stripped else None
+
+    @field_validator("disconnection_reason", mode="before")
+    @classmethod
+    def disconnection_text(cls, value: object) -> str | None:
+        if not isinstance(value, str):
+            return None
+        stripped = value.strip()
+        return stripped[:64] if stripped else None
 
 
 class CallAnalyzedEvent(BaseModel):

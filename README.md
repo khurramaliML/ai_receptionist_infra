@@ -64,6 +64,7 @@ Fill in `.env`. The process exits on startup if a required value is missing or i
 | `HOST_EMAIL` | yes | Default sender address verified in Resend |
 | `EMAIL_MAX_RETRIES` | no | Additional send attempts after the initial one, default 2 |
 | `EMAIL_WORKER_REQUESTS_PER_SECOND` | no | Per-worker Resend pacing, default 5 |
+| `AFTER_HOURS_BUFFER_MINUTES` | no | Minutes after opening that still count as after-hours. Closing time is not moved earlier. Default 5 |
 | Workspace secret variables | per workspace | Retell signing key named by the workspace's `secret_key_ref` |
 
 The repository root is the backend directory. For local development, run `supabase start` and `supabase status` there. Set `SUPABASE_URL=http://127.0.0.1:54321` and copy the local publishable and secret keys into the root `.env`. For hosted deployments, use the API URL and keys from the same project and apply the repository migrations before starting the new API and worker.
@@ -72,7 +73,7 @@ Python code can import `create_user_client()` and `create_admin_client()` from `
 
 ## Database migrations
 
-The migrations create tenants, clients, Retell calls, the email outbox, tenant agents, and tenant workspaces. A later migration adds `clients.name` for the caller's personal name in the USA or Canada and stores that name when a confirmed booking creates the client row. The workspace migration groups existing agents by tenant and signing key reference, copies the tenant name and sender display name to each workspace, and links each agent to its workspace before dropping `tenant_agents.retell_secret_ref`. The migration leaves `sender_email` unset so existing workspaces inherit `HOST_EMAIL`. Apply the migration before deploying the workspace-aware webhook. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims.
+The migrations create tenants, clients, Retell calls, the email outbox, tenant agents, and tenant workspaces. A later migration adds `clients.name` for the caller's personal name in the USA or Canada and stores that name when a confirmed booking creates the client row. Another stores `business_hours` on `tenant_workspaces`, stores `disconnection_reason` and `workspace_id` on `retell_calls`, and writes those call columns from the call RPC. The workspace migration groups existing agents by tenant and signing key reference, copies the tenant name and sender display name to each workspace, and links each agent to its workspace before dropping `tenant_agents.retell_secret_ref`. The migration leaves `sender_email` unset so existing workspaces inherit `HOST_EMAIL`. Apply the migration before deploying the workspace-aware webhook. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims.
 
 With Docker running, replay the migrations on a fresh local database from the repository root. The reset discards local database changes and data.
 
@@ -96,7 +97,7 @@ With Supabase CLI 3.x, use `--remote` in place of `--linked` for both push comma
 
 1. Set each workspace's Retell signing key in the server environment or `.env`, for example `RETELL_LUMIERE_INBOUND_API_KEY`. Use the API key marked with the webhook badge in Retell. [Retell webhook verification](https://docs.retellai.com/features/secure-webhook)
 2. Insert the tenant in Supabase with its name, address, business phone, IANA timezone, owner email, and sender display name. Use international format for clickable business phone links.
-3. Insert a `tenant_workspaces` row with the tenant UUID, workspace name, signing key environment variable name (`secret_key_ref`), and `sender_name`. Set `sender_email` to a Resend-verified address or leave it unset to use `HOST_EMAIL`.
+3. Insert a `tenant_workspaces` row with the tenant UUID, workspace name, signing key environment variable name (`secret_key_ref`), `sender_name`, and `business_hours`. Set `sender_email` to a Resend-verified address or leave it unset to use `HOST_EMAIL`. `business_hours` uses the tenant timezone. Keys are `mon` through `sun`. Each value is an array of `[open, close]` `HH:MM` intervals, and `[]` means closed. Example: `{"mon":[["09:00","17:00"]],"tue":[["09:00","17:00"]],"wed":[["09:00","17:00"]],"thu":[["09:00","17:00"]],"fri":[["09:00","17:00"]],"sat":[],"sun":[]}`. A call counts as after-hours through `AFTER_HOURS_BUFFER_MINUTES` after opening and from the published closing time onward. The weekly report buckets calls by `retell_calls.created_at`.
 4. Insert one `tenant_agents` row per agent. Set `id` to the agent ID, `tenant_id` to the tenant UUID, and `workspace_id` to the workspace UUID from the same tenant.
 5. Set each Retell agent's event webhook to `https://YOUR_HOST/webhooks/retell/TENANT_UUID`. Subscribe to `call_analyzed` for Voice Agents and `chat_analyzed` for Chat Agents. The endpoint uses the tenant UUID and `call.agent_id` or `chat.agent_id` to find the workspace's signing key reference. It returns `401` for events without an agent ID.
 6. For a Chat Agent, configure post-chat analysis with the same custom field names used in the email rules above. Chat records use `chat:<chat_id>` in `retell_calls.retell_call_id` so retries reuse the same outbox entries.
@@ -121,6 +122,32 @@ For local development, use `fastapi dev` for the API. In an activated pip virtua
 The Retell endpoint acknowledges authenticated calls after the call and outbox transaction commits. Duplicate calls receive the same success response. An unknown or inactive tenant, invalid signature, or agent mismatch returns `401`. An invalid call report is logged and returns `400`. A template or temporary database failure is logged and returns `503` so Retell can retry. If retries are exhausted, correct the issue and reprocess the event from Retell.
 
 The worker records Resend acceptance and the provider email ID in `email_deliveries`. Mailbox delivery can be checked separately in Resend. By default, the two retries use jittered delays of 30–60 seconds and 60–120 seconds, extended by `Retry-After` or the daily quota reset when applicable. Retries reuse the original payload and provider key. Ambiguous sends and expired leases can be retried for up to 23 hours from the first claim, within the retry budget. When the budget or window closes, ambiguous sends move to `needs_review`. A definite daily quota rejection with no prior ambiguous send can wait past the window and start a new one at the next claim.
+
+## Weekly report
+
+Count one workspace's calls for a local week. Run from the repository root. The script reads settings from the repository `.env` and the process environment. Dates are local days in the tenant timezone: the start is inclusive and the end is exclusive. Omit both dates to use the last completed Monday–Sunday week. Omit `--end-date` to use seven days after `--start-date`.
+
+```bash
+uv run python scripts/weekly_report.py --tenant-id TENANT_UUID --workspace-id WORKSPACE_UUID --start-date YYYY-MM-DD
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--tenant-id` | Tenant UUID |
+| `--workspace-id` | Workspace UUID for that tenant |
+| `--start-date` | First local day, inclusive, as `YYYY-MM-DD`. Optional |
+| `--end-date` | Local end day, exclusive, as `YYYY-MM-DD`. Optional; requires `--start-date` |
+
+In an activated pip virtualenv, omit `uv run`.
+
+A successful run prints the client name, tenant, workspace, timezone, week range, business hours, and the counts Total Calls Answered, After Hours Calls Received, Total Bookings, Successful Call Transfers, and Unclassified Calls. Calls are bucketed by `retell_calls.created_at` after the local week is converted to UTC. Missing business hours or a missing timezone is an error. A week whose `disconnection_reason` values are all null prints a warning, as does `bookings` or `transfers` greater than `answered`.
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Counts printed |
+| `1` | Tenant, workspace, business hours, or timezone missing, or the report query failed |
+| `2` | Bad arguments |
+| `3` | Configuration problem, for example a missing `SUPABASE_URL` |
 
 ## Monitor and reconcile email
 

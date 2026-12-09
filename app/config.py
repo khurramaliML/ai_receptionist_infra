@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     email_max_retries: int = Field(default=2, ge=0)
     email_worker_requests_per_second: float = Field(default=5, gt=0, le=100)
     max_body_bytes: int = Field(default=1_048_576, ge=1, le=5_000_000)
+    after_hours_buffer_minutes: int = Field(default=5, ge=0)
 
     @field_validator("supabase_publishable_key", "supabase_secret_key", "resend_api_key")
     @classmethod
