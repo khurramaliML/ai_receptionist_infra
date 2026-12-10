@@ -1,10 +1,12 @@
 import os
 import re
 from functools import lru_cache
+from typing import Annotated
+from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 from pydantic import EmailStr, Field, HttpUrl, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -19,6 +21,43 @@ class Settings(BaseSettings):
     email_worker_requests_per_second: float = Field(default=5, gt=0, le=100)
     max_body_bytes: int = Field(default=1_048_576, ge=1, le=5_000_000)
     after_hours_buffer_minutes: int = Field(default=5, ge=0)
+    alerts_email_receivers: Annotated[list[EmailStr], NoDecode] = Field(default_factory=list)
+    slack_retell_alert_webhook_url: HttpUrl | None = None
+    credit_alert_cooldown_minutes: int = Field(default=60, ge=1, le=1440)
+
+    @field_validator("alerts_email_receivers", mode="before")
+    @classmethod
+    def split_alert_receivers(cls, value: object) -> object:
+        if value is None or value == "":
+            return []
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("alerts_email_receivers")
+    @classmethod
+    def unique_alert_receivers(cls, value: list[EmailStr]) -> list[EmailStr]:
+        if len({str(address).casefold() for address in value}) != len(value):
+            raise ValueError("duplicate alert receiver")
+        return value
+
+    @field_validator("slack_retell_alert_webhook_url", mode="before")
+    @classmethod
+    def blank_slack_webhook(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        return value
+
+    @field_validator("slack_retell_alert_webhook_url")
+    @classmethod
+    def slack_incoming_webhook(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value is None:
+            return None
+        parsed = urlsplit(str(value))
+        host_ok = parsed.scheme == "https" and (parsed.hostname or "").lower() == "hooks.slack.com"
+        if not host_ok or not parsed.path.startswith("/services/"):
+            raise ValueError("must be an https://hooks.slack.com/services/ webhook")
+        return value
 
     @field_validator("supabase_publishable_key", "supabase_secret_key", "resend_api_key")
     @classmethod

@@ -11,10 +11,19 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings, resolve_retell_secret
-from app.database import active_tenant, agent_workspace, record_call
-from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent, WebhookAccepted
+from app.database import (
+    CreditAlertResultError, active_tenant, agent_workspace, record_call, record_credit_exhausted_call,
+    record_credit_slack_sent,
+)
+from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent, CreditExhaustedCall, WebhookAccepted
+from app.models.tenant import Tenant
+from app.models.workspace import TenantWorkspace
+from app.services.credit_alert import is_credit_exhausted, post_credit_slack, slack_message
 from app.services.signature import verify_retell_signature
 from app.worker import drain
+
+# Retell's webhook budget is 10 seconds. Slack uses its own 3 second timeout.
+CREDIT_ALERT_DRAIN_SECONDS = 8
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -55,6 +64,8 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
         raise _unavailable(exc) from None
     if tenant is None or workspace is None or secret is None or not verify_retell_signature(decoded, signature, secret):
         raise HTTPException(status_code=401, detail="Unauthorized")
+    if is_credit_exhausted(payload):
+        return await accept_credit_exhausted(tenant_id, settings, tenant, workspace, payload)
     if event_type not in ("call_analyzed", "chat_analyzed"):
         return WebhookAccepted(status="accepted")
 
@@ -78,6 +89,43 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
         await drain(max_seconds=8, settings=settings)
     except Exception:
         logger.exception("email_drain_failed tenant_id=%s", tenant_id)
+    return WebhookAccepted(status="accepted")
+
+
+async def accept_credit_exhausted(
+    tenant_id: UUID, settings: Settings, tenant: Tenant, workspace: TenantWorkspace, payload: dict,
+) -> WebhookAccepted:
+    try:
+        call = CreditExhaustedCall.model_validate(payload["call"])
+    except ValidationError as exc:
+        logger.warning("retell_event_invalid tenant_id=%s error_count=%s", tenant_id, exc.error_count())
+        raise HTTPException(status_code=400, detail="Invalid call report") from None
+
+    try:
+        outcome = await run_in_threadpool(record_credit_exhausted_call, settings, tenant, workspace, call)
+    except TemplateError as exc:
+        logger.error("retell_email_render_failed tenant_id=%s call_id=%s error_class=%s",
+                     tenant_id, call.call_id, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Webhook temporarily unavailable") from None
+    except (APIError, httpx.RequestError, CreditAlertResultError) as exc:
+        raise _unavailable(exc) from None
+
+    if outcome.post_slack and settings.slack_retell_alert_webhook_url is not None:
+        posted = await run_in_threadpool(
+            post_credit_slack, str(settings.slack_retell_alert_webhook_url), slack_message(outcome.context),
+        )
+        if posted:
+            try:
+                await run_in_threadpool(record_credit_slack_sent, settings, tenant.id, call.call_id)
+            except (APIError, httpx.RequestError, CreditAlertResultError) as exc:
+                # shortcut: Slack already succeeded. The next delivery of this call can post once more.
+                logger.error("credit_slack_marker_failed tenant_id=%s error_class=%s",
+                             tenant_id, type(exc).__name__)
+    if outcome.notify and settings.alerts_email_receivers:
+        try:
+            await drain(max_seconds=CREDIT_ALERT_DRAIN_SECONDS, settings=settings)
+        except Exception:
+            logger.exception("email_drain_failed tenant_id=%s", tenant_id)
     return WebhookAccepted(status="accepted")
 
 

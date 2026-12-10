@@ -11,7 +11,7 @@ cd ai_receptionist_infra
 
 ## What a call produces
 
-Every accepted `call_analyzed` or `chat_analyzed` event queues an owner summary using `owner-call-summary.html`. The `request_type` in `call.call_analysis.custom_analysis_data` or `chat.chat_analysis.custom_analysis_data` decides the rest. Matching is case-insensitive.
+Every accepted `call_analyzed` or `chat_analyzed` event queues an owner summary using `owner-call-summary.html`, except a voice call with `call_status` `error` and `disconnection_reason` `credit_exhausted`. The `request_type` in `call.call_analysis.custom_analysis_data` or `chat.chat_analysis.custom_analysis_data` decides the rest. Matching is case-insensitive.
 
 | `request_type` | Extra mail | Templates |
 | --- | --- | --- |
@@ -24,6 +24,8 @@ Every accepted `call_analyzed` or `chat_analyzed` event queues an owner summary 
 A confirmed booking wins when `booking_failed` is also true. The text after `[Booking Request]` is the same subject used for a successful booking. Customer mail is not sent for a failed booking.
 
 Customer mail requires a valid email address. For rescheduling and cancellation, the service can look up a saved address by phone within the tenant. Confirmed bookings save a client when both the phone and email are valid.
+
+A voice `call_ended` or `call_analyzed` event with `call_status` `error` and `disconnection_reason` `credit_exhausted` is stored in `retell_calls` and does not queue the owner summary or any customer email. It does not insert a client. When `ALERTS_EMAIL_RECEIVERS` or `SLACK_RETELL_ALERT_WEBHOOK_URL` is set, the first exhausted call for a workspace in `CREDIT_ALERT_COOLDOWN_MINUTES` alerts internal ops on the configured channels. Later exhausted calls in that window are stored and stay quiet. The same `call_id` delivered again does not send another email. If the Slack post failed, the next delivery of that call posts Slack again. If both alert settings are empty, the call is stored and nothing is sent. Other `call_ended` events are accepted and are not stored.
 
 ## Setup
 
@@ -65,6 +67,9 @@ Fill in `.env`. The process exits on startup if a required value is missing or i
 | `EMAIL_MAX_RETRIES` | no | Additional send attempts after the initial one, default 2 |
 | `EMAIL_WORKER_REQUESTS_PER_SECOND` | no | Per-worker Resend pacing, default 5 |
 | `AFTER_HOURS_BUFFER_MINUTES` | no | Minutes after opening that still count as after-hours. Closing time is not moved earlier. Default 5 |
+| `ALERTS_EMAIL_RECEIVERS` | no | Comma-separated ops addresses for credit-exhaustion alerts. Empty sends no email. Duplicates are rejected |
+| `SLACK_RETELL_ALERT_WEBHOOK_URL` | no | Slack Incoming Webhook for the same alert. When set, the URL must be `https://hooks.slack.com/services/...`. Empty posts nothing |
+| `CREDIT_ALERT_COOLDOWN_MINUTES` | no | Minutes before another credit alert for the same workspace. Default 60. Range 1 through 1440 |
 | Workspace secret variables | per workspace | Retell signing key named by the workspace's `secret_key_ref` |
 
 The repository root is the backend directory. For local development, run `supabase start` and `supabase status` there. Set `SUPABASE_URL=http://127.0.0.1:54321` and copy the local publishable and secret keys into the root `.env`. For hosted deployments, use the API URL and keys from the same project and apply the repository migrations before starting the new API and worker.
@@ -73,7 +78,7 @@ Python code can import `create_user_client()` and `create_admin_client()` from `
 
 ## Database migrations
 
-The migrations create tenants, clients, Retell calls, the email outbox, tenant agents, and tenant workspaces. A later migration adds `clients.name` for the caller's personal name in the USA or Canada and stores that name when a confirmed booking creates the client row. Another stores `business_hours` on `tenant_workspaces`, stores `disconnection_reason` and `workspace_id` on `retell_calls`, and writes those call columns from the call RPC. The workspace migration groups existing agents by tenant and signing key reference, copies the tenant name and sender display name to each workspace, and links each agent to its workspace before dropping `tenant_agents.retell_secret_ref`. The migration leaves `sender_email` unset so existing workspaces inherit `HOST_EMAIL`. Apply the migration before deploying the workspace-aware webhook. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims.
+The migrations create tenants, clients, Retell calls, the email outbox, tenant agents, and tenant workspaces. A later migration adds `clients.name` for the caller's personal name in the USA or Canada and stores that name when a confirmed booking creates the client row. Another stores `business_hours` on `tenant_workspaces`, stores `disconnection_reason` and `workspace_id` on `retell_calls`, and writes those call columns from the call RPC. A credit-exhausted voice call is stored in `retell_calls`, and its ops email is queued in `email_deliveries`. The workspace migration groups existing agents by tenant and signing key reference, copies the tenant name and sender display name to each workspace, and links each agent to its workspace before dropping `tenant_agents.retell_secret_ref`. The migration leaves `sender_email` unset so existing workspaces inherit `HOST_EMAIL`. Apply the migration before deploying the workspace-aware webhook. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims.
 
 With Docker running, replay the migrations on a fresh local database from the repository root. The reset discards local database changes and data.
 
@@ -99,7 +104,7 @@ With Supabase CLI 3.x, use `--remote` in place of `--linked` for both push comma
 2. Insert the tenant in Supabase with its name, address, business phone, IANA timezone, owner email, and sender display name. Use international format for clickable business phone links.
 3. Insert a `tenant_workspaces` row with the tenant UUID, workspace name, signing key environment variable name (`secret_key_ref`), `sender_name`, and `business_hours`. Set `sender_email` to a Resend-verified address or leave it unset to use `HOST_EMAIL`. `business_hours` uses the tenant timezone. Keys are `mon` through `sun`. Each value is an array of `[open, close]` `HH:MM` intervals, and `[]` means closed. Example: `{"mon":[["09:00","17:00"]],"tue":[["09:00","17:00"]],"wed":[["09:00","17:00"]],"thu":[["09:00","17:00"]],"fri":[["09:00","17:00"]],"sat":[],"sun":[]}`. A call counts as after-hours through `AFTER_HOURS_BUFFER_MINUTES` after opening and from the published closing time onward. The weekly report buckets calls by `retell_calls.created_at`.
 4. Insert one `tenant_agents` row per agent. Set `id` to the agent ID, `tenant_id` to the tenant UUID, and `workspace_id` to the workspace UUID from the same tenant.
-5. Set each Retell agent's event webhook to `https://YOUR_HOST/webhooks/retell/TENANT_UUID`. Subscribe to `call_analyzed` for Voice Agents and `chat_analyzed` for Chat Agents. The endpoint uses the tenant UUID and `call.agent_id` or `chat.agent_id` to find the workspace's signing key reference. It returns `401` for events without an agent ID.
+5. Set each Retell agent's event webhook to `https://YOUR_HOST/webhooks/retell/TENANT_UUID`. Each voice agent webhook must include `call_ended` and `call_analyzed`. There is no Retell-side filter for credit exhaustion. Subscribe Chat Agents to `chat_analyzed`. The endpoint uses the tenant UUID and `call.agent_id` or `chat.agent_id` to find the workspace's signing key reference. It returns `401` for events without an agent ID.
 6. For a Chat Agent, configure post-chat analysis with the same custom field names used in the email rules above. Chat records use `chat:<chat_id>` in `retell_calls.retell_call_id` so retries reuse the same outbox entries.
 
 ### Retell email lookup

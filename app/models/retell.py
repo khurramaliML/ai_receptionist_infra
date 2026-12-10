@@ -155,6 +155,22 @@ class RetellCall(BaseModel):
         return stripped[:64] if stripped else None
 
 
+class CreditExhaustedCall(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    call_id: Annotated[str, Field(pattern=CALL_ID_PATTERN)]
+    agent_id: Annotated[str, Field(min_length=1, max_length=255)]
+    call_status: Literal["error"]
+    disconnection_reason: Literal["credit_exhausted"]
+    end_timestamp: Annotated[int, Field(ge=0, le=9_999_999_999_999)] | None = None
+    start_timestamp: Annotated[int, Field(ge=0, le=9_999_999_999_999)] | None = None
+
+    @field_validator("start_timestamp", "end_timestamp", mode="before")
+    @classmethod
+    def timestamp_or_none(cls, value: object) -> object:
+        return None if value is None or value == "" else value
+
+
 class CallAnalyzedEvent(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
