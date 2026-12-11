@@ -33,6 +33,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 @router.post("/retell/{tenant_id}", response_model=WebhookAccepted)
 async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDep) -> WebhookAccepted:
     body = await read_limited_body(request, settings.max_body_bytes)
+    print(request)
     try:
         decoded = body.decode("utf-8")
     except UnicodeDecodeError:

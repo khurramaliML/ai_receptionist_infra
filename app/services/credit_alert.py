@@ -64,8 +64,13 @@ def credit_email_job(
         "html": render_template(CREDIT_TEMPLATE, context),
     }
     return (
-        {"email_kind": CREDIT_EMAIL_KIND, "recipient_role": "ops", "recipient_email": receivers[0]},
-        {"email_payloads": {CREDIT_EMAIL_KIND: payload}},
+        {
+            "email_kind": CREDIT_EMAIL_KIND,
+            "recipient_role": "ops",
+            "recipient_email": receivers[0],
+            "send_payload": payload,
+        },
+        {},
     )
 
 

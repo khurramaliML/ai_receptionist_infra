@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     supabase_publishable_key: SecretStr
     supabase_secret_key: SecretStr
     resend_api_key: SecretStr
+    weekly_report_invoke_secret: SecretStr
     host_email: EmailStr
     email_max_retries: int = Field(default=2, ge=0)
     email_worker_requests_per_second: float = Field(default=5, gt=0, le=100)
@@ -59,7 +60,10 @@ class Settings(BaseSettings):
             raise ValueError("must be an https://hooks.slack.com/services/ webhook")
         return value
 
-    @field_validator("supabase_publishable_key", "supabase_secret_key", "resend_api_key")
+    @field_validator(
+        "supabase_publishable_key", "supabase_secret_key", "resend_api_key",
+        "weekly_report_invoke_secret",
+    )
     @classmethod
     def secret_present(cls, value: SecretStr) -> SecretStr:
         if not value.get_secret_value().strip():

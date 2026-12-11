@@ -12,6 +12,7 @@ from app.models.workspace import TenantWorkspace
 from app.services.context import normalize_request_type
 from app.services.credit_alert import CREDIT_SLACK_KIND, build_credit_context, credit_email_job
 from app.services.dispatch import customer_email, emails_for_event
+from app.services.mailer import from_address
 from app.supabase_client import admin_database
 from app.values import e164_phone, single_line
 
@@ -94,11 +95,9 @@ def record_call(
         if contacts:
             saved_email = contacts[0]["email"]
 
-    sender = str(Address(display_name=single_line(workspace.sender_name, 200),
-                         addr_spec=workspace.sender_email or settings.host_email))
+    sender = from_address(workspace.sender_name, workspace.sender_email, settings.host_email)
     jobs = emails_for_event(event, tenant, saved_email=saved_email)
-    # Retries reuse the original payload even if tenant settings or templates change.
-    notification_data["email_payloads"] = {job.template_name: job.payload(sender) for job in jobs}
+    # Retries reuse the original send_payload even if tenant settings or templates change.
     db.rpc("record_receptionist_call", {
         "p_call": {
             "tenant_id": str(tenant.id),
@@ -112,8 +111,12 @@ def record_call(
             "workspace_id": str(workspace.id),
         },
         "p_jobs": [
-            {"email_kind": job.template_name, "recipient_role": job.recipient_role,
-             "recipient_email": job.to}
+            {
+                "email_kind": job.template_name,
+                "recipient_role": job.recipient_role,
+                "recipient_email": job.to,
+                "send_payload": job.payload(sender),
+            }
             for job in jobs
         ],
         "p_saved_email": saved_email,
@@ -235,6 +238,7 @@ def _queue_credit_email(db, tenant_id: UUID, call_id: str, job: dict) -> None:
         "idempotency_key": (
             f"retell/{tenant_id}/{call_id}/{job['email_kind']}/{job['recipient_role']}"
         ),
+        "send_payload": job["send_payload"],
     }, on_conflict="tenant_id,retell_call_id,email_kind,recipient_role", ignore_duplicates=True).execute()
 
 

@@ -67,6 +67,7 @@ Fill in `.env`. The process exits on startup if a required value is missing or i
 | `EMAIL_MAX_RETRIES` | no | Additional send attempts after the initial one, default 2 |
 | `EMAIL_WORKER_REQUESTS_PER_SECOND` | no | Per-worker Resend pacing, default 5 |
 | `AFTER_HOURS_BUFFER_MINUTES` | no | Minutes after opening that still count as after-hours. Closing time is not moved earlier. Default 5 |
+| `WEEKLY_REPORT_INVOKE_SECRET` | yes | Bearer token for `POST /internal/weekly-reports`. Must match the Vault secret `weekly_report_secret` |
 | `ALERTS_EMAIL_RECEIVERS` | no | Comma-separated ops addresses for credit-exhaustion alerts. Empty sends no email. Duplicates are rejected |
 | `SLACK_RETELL_ALERT_WEBHOOK_URL` | no | Slack Incoming Webhook for the same alert. When set, the URL must be `https://hooks.slack.com/services/...`. Empty posts nothing |
 | `CREDIT_ALERT_COOLDOWN_MINUTES` | no | Minutes before another credit alert for the same workspace. Default 60. Range 1 through 1440 |
@@ -78,7 +79,7 @@ Python code can import `create_user_client()` and `create_admin_client()` from `
 
 ## Database migrations
 
-The migrations create tenants, clients, Retell calls, the email outbox, tenant agents, and tenant workspaces. A later migration adds `clients.name` for the caller's personal name in the USA or Canada and stores that name when a confirmed booking creates the client row. Another stores `business_hours` on `tenant_workspaces`, stores `disconnection_reason` and `workspace_id` on `retell_calls`, and writes those call columns from the call RPC. A credit-exhausted voice call is stored in `retell_calls`, and its ops email is queued in `email_deliveries`. The workspace migration groups existing agents by tenant and signing key reference, copies the tenant name and sender display name to each workspace, and links each agent to its workspace before dropping `tenant_agents.retell_secret_ref`. The migration leaves `sender_email` unset so existing workspaces inherit `HOST_EMAIL`. Apply the migration before deploying the workspace-aware webhook. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims.
+The migrations create tenants, clients, Retell calls, the email outbox, tenant agents, and tenant workspaces. A later migration adds `clients.name` for the caller's personal name in the USA or Canada and stores that name when a confirmed booking creates the client row. Another stores `business_hours` on `tenant_workspaces`, stores `disconnection_reason` and `workspace_id` on `retell_calls`, and writes those call columns from the call RPC. A credit-exhausted voice call is stored in `retell_calls`, and its ops email is queued in `email_deliveries`. The workspace migration groups existing agents by tenant and signing key reference, copies the tenant name and sender display name to each workspace, and links each agent to its workspace before dropping `tenant_agents.retell_secret_ref`. The migration leaves `sender_email` unset so existing workspaces inherit `HOST_EMAIL`. Apply the migration before deploying the workspace-aware webhook. The call RPC queues notifications in the same transaction as the call, and the claim RPC gives concurrent workers exclusive delivery claims. Outbound Resend bodies live on `email_deliveries.send_payload`; `retell_calls.notification_data` keeps analysis fields only. A later migration makes `retell_call_id` nullable for weekly reports, adds `workspace_id` and `period_start_date` with a unique pair for one report per workspace week, backfills open queue payloads onto `send_payload`, and schedules `weekly-report-enqueue` through `pg_cron`.
 
 With Docker running, replay the migrations on a fresh local database from the repository root. The reset discards local database changes and data.
 
@@ -126,11 +127,22 @@ For local development, use `fastapi dev` for the API. In an activated pip virtua
 
 The Retell endpoint acknowledges authenticated calls after the call and outbox transaction commits. Duplicate calls receive the same success response. An unknown or inactive tenant, invalid signature, or agent mismatch returns `401`. An invalid call report is logged and returns `400`. A template or temporary database failure is logged and returns `503` so Retell can retry. If retries are exhausted, correct the issue and reprocess the event from Retell.
 
-The worker records Resend acceptance and the provider email ID in `email_deliveries`. Mailbox delivery can be checked separately in Resend. By default, the two retries use jittered delays of 30–60 seconds and 60–120 seconds, extended by `Retry-After` or the daily quota reset when applicable. Retries reuse the original payload and provider key. Ambiguous sends and expired leases can be retried for up to 23 hours from the first claim, within the retry budget. When the budget or window closes, ambiguous sends move to `needs_review`. A definite daily quota rejection with no prior ambiguous send can wait past the window and start a new one at the next claim.
+The worker records Resend acceptance and the provider email ID in `email_deliveries`. Mailbox delivery can be checked separately in Resend. By default, the two retries use jittered delays of 30–60 seconds and 60–120 seconds, extended by `Retry-After` or the daily quota reset when applicable. Retries reuse `email_deliveries.send_payload` and the original provider key. Ambiguous sends and expired leases can be retried for up to 23 hours from the first claim, within the retry budget. When the budget or window closes, ambiguous sends move to `needs_review`. A definite daily quota rejection with no prior ambiguous send can wait past the window and start a new one at the next claim.
 
 ## Weekly report
 
-Count one workspace's calls for a local week. Run from the repository root. The script reads settings from the repository `.env` and the process environment. Dates are local days in the tenant timezone: the start is inclusive and the end is exclusive. Omit both dates to use the last completed Monday–Sunday week. Omit `--end-date` to use seven days after `--start-date`.
+Supabase Cron queues one email per workspace every Monday at 8:00 AM America/New_York, and again at 9:00 AM if that first pass did not queue everyone. The job is `weekly-report-enqueue` with schedule `0 12-14 * * 1` (UTC). Noon and 1:00 PM UTC cover 8:00 and 9:00 during daylight time. 1:00 and 2:00 PM UTC cover those hours during standard time. The extra tick falls on 7:00 or 10:00 and the route skips it. The job calls `enqueue_weekly_report_tick()`, which reads two Vault secrets and POSTs to the API:
+
+```sql
+select vault.create_secret('https://YOUR_HOST/internal/weekly-reports', 'weekly_report_url');
+select vault.create_secret('SAME_VALUE_AS_WEEKLY_REPORT_INVOKE_SECRET', 'weekly_report_secret');
+```
+
+`WEEKLY_REPORT_INVOKE_SECRET` is the bearer token. `POST /internal/weekly-reports` checks that token, then the current hour in America/New_York. Hours 8 and 9 queue one message for each active tenant's workspace that had at least one voice call. Any other hour returns `{"status":"skipped"}`, so a missed 9:00 enqueue is not repeated at 10:00. The week is the Monday–Sunday that just ended in America/New_York: the previous Monday 00:00 inclusive through this Monday 00:00 exclusive. Monday 2026-12-14 08:00 reports Monday 2026-12-07 00:00 through Monday 2026-12-14 00:00. After-hours counts still use each workspace's business hours in `tenants.timezone`.
+
+The subject is `Lumière Weekly Call Report – {Workspace Name} – Week of {YYYY-MM-DD}`. The body uses the same HTML shell as the call summary. The queue row stores the Resend body on `email_deliveries.send_payload` and is unique on `(workspace_id, period_start_date)`, so a workspace and week that were already queued are left alone. The existing worker delivers through Resend and must be running for mail to leave. A weekly row retries twice, one hour apart. The 10:00 retry runs only after the 9:00 retry ran and failed. If the 9:00 hour passes with no send, the row is not retried again. Call mail keeps its short backoff.
+
+The same counts can be printed without sending mail. Dates are America/New_York days. Omit both dates to use that same completed week. Omit `--end-date` to use seven days after `--start-date`.
 
 ```bash
 uv run python scripts/weekly_report.py --tenant-id TENANT_UUID --workspace-id WORKSPACE_UUID --start-date YYYY-MM-DD
@@ -140,12 +152,12 @@ uv run python scripts/weekly_report.py --tenant-id TENANT_UUID --workspace-id WO
 | --- | --- |
 | `--tenant-id` | Tenant UUID |
 | `--workspace-id` | Workspace UUID for that tenant |
-| `--start-date` | First local day, inclusive, as `YYYY-MM-DD`. Optional |
-| `--end-date` | Local end day, exclusive, as `YYYY-MM-DD`. Optional; requires `--start-date` |
+| `--start-date` | First America/New_York day, inclusive, as `YYYY-MM-DD`. Optional |
+| `--end-date` | America/New_York end day, exclusive, as `YYYY-MM-DD`. Optional; requires `--start-date` |
 
 In an activated pip virtualenv, omit `uv run`.
 
-A successful run prints the client name, tenant, workspace, timezone, week range, business hours, and the counts Total Calls Answered, After Hours Calls Received, Total Bookings, Successful Call Transfers, and Unclassified Calls. Calls are bucketed by `retell_calls.created_at` after the local week is converted to UTC. Missing business hours or a missing timezone is an error. A week whose `disconnection_reason` values are all null prints a warning, as does `bookings` or `transfers` greater than `answered`.
+A successful run prints the tenant, workspace, tenant timezone, week range, business hours, and the counts Total Calls Answered, After Hours Calls Received, Total Bookings, and Successful Call Transfers. Calls are bucketed by `retell_calls.created_at` after the New York week is converted to UTC. Missing business hours or a missing timezone is an error. A week whose `disconnection_reason` values are all null prints a warning, as does `bookings` or `transfers` greater than `answered`.
 
 | Code | Meaning |
 | --- | --- |

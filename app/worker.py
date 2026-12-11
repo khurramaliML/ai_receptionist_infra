@@ -6,11 +6,13 @@ from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from random import uniform
 from time import monotonic, sleep
+from zoneinfo import ZoneInfo
 
 import httpx
 from postgrest.exceptions import APIError
 
 from app.config import Settings, get_settings
+from app.services.weekly_report import REPORT_TIMEZONE
 from app.supabase_client import admin_database
 
 logger = logging.getLogger(__name__)
@@ -18,6 +20,8 @@ REPLAY_WINDOW = timedelta(hours=23)
 CLAIM_DURATION = timedelta(minutes=2)
 PROVIDER_TIMEOUT = 30
 DATABASE_TIMEOUT = timedelta(seconds=5)
+WEEKLY_REPORT_KIND = "weekly-report.html"
+_WEEKLY_GAP = timedelta(hours=1)
 
 
 @dataclass(frozen=True)
@@ -44,8 +48,29 @@ def claim_delivery(settings: Settings) -> dict | None:
     return row
 
 
+def weekly_send_open(now: datetime, attempt_count: int, first_attempt_at: datetime) -> bool:
+    if attempt_count == 1:
+        return now.astimezone(ZoneInfo(REPORT_TIMEZONE)).hour in (8, 9)
+    if attempt_count == 2:
+        return now < first_attempt_at + timedelta(hours=2)
+    if attempt_count == 3:
+        return now < first_attempt_at + timedelta(hours=3)
+    return False
+
+
+def weekly_next_attempt(now: datetime, attempt_count: int, first_attempt_at: datetime) -> datetime | None:
+    if attempt_count > 2 or not weekly_send_open(now, attempt_count, first_attempt_at):
+        return None
+    return now + _WEEKLY_GAP
+
+
 async def send_email(client: httpx.AsyncClient, settings: Settings, row: dict) -> SendResult:
     now = datetime.now(UTC)
+    if row.get("email_kind") == WEEKLY_REPORT_KIND and not weekly_send_open(
+        now, row["attempt_count"], row["first_attempt_at"],
+    ):
+        # shortcut: a late claim still increments attempt_count once, then the send is refused; upgrade if that count must stay 0.
+        return SendResult(error="retry_window_closed")
     if now >= row["first_attempt_at"] + REPLAY_WINDOW:
         return SendResult(error="replay_deadline")
     remaining = (row["lease_until"] - now - DATABASE_TIMEOUT).total_seconds()
@@ -120,7 +145,14 @@ def finish_delivery(settings: Settings, row: dict, result: SendResult) -> None:
         status = "accepted"
     else:
         status = "needs_review" if uncertain or result.review else "failed"
-        if result.retryable:
+        if result.retryable and row.get("email_kind") == WEEKLY_REPORT_KIND:
+            nxt = weekly_next_attempt(now, row["attempt_count"], row["first_attempt_at"])
+            if nxt is None:
+                reason = "attempts_exhausted" if row["attempt_count"] > 2 else "retry_window_closed"
+            else:
+                next_attempt = nxt
+                status = "retry_uncertain" if uncertain else "retry"
+        elif result.retryable:
             cap = min(900, 60 * 2 ** min(row["attempt_count"] - 1, 4))
             delay = max(timedelta(seconds=uniform(cap / 2, cap)), result.retry_after)
             past_replay_window = delay >= row["first_attempt_at"] + REPLAY_WINDOW - now

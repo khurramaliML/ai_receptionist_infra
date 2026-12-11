@@ -11,6 +11,7 @@ from app.config import Settings
 from app.supabase_client import admin_database
 
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+REPORT_TIMEZONE = "America/New_York"
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _PAGE = 1000
 _CALL_COLUMNS = (
@@ -39,18 +40,17 @@ class WeeklyCounts:
     after_hours: int
     bookings: int
     transfers: int
-    unclassified: int
 
 
 @dataclass(frozen=True)
 class WeeklyReport:
-    client_name: str
     timezone_name: str
     week_start: datetime
     week_end: datetime
     business_hours: object
     buffer_minutes: int
     counts: WeeklyCounts
+    voice_calls: int
     reason_missing: bool
 
 
@@ -84,12 +84,10 @@ def weekly_counts(
         workspace_id: _checked_schedule(hours, buffer_minutes)
         for workspace_id, hours in hours_by_workspace.items()
     }
-    answered = after_hours = bookings = transfers = unclassified = 0
+    answered = after_hours = bookings = transfers = 0
     for call in calls:
         if call.retell_call_id.startswith("chat:"):
             continue
-        if not call.call_status or call.disconnection_reason is None:
-            unclassified += 1
         if call.disconnection_reason == "call_transfer":
             transfers += 1
         if call.booking_confirmed and call.request_type == "booking":
@@ -102,7 +100,7 @@ def weekly_counts(
             continue
         if _outside(call.created_at, timezone_name, schedule):
             after_hours += 1
-    return WeeklyCounts(answered, after_hours, bookings, transfers, unclassified)
+    return WeeklyCounts(answered, after_hours, bookings, transfers)
 
 
 def weekly_client_report(
@@ -112,9 +110,9 @@ def weekly_client_report(
     week_start: date | None = None,
     week_end: date | None = None,
 ) -> WeeklyReport | None:
-    """Count one workspace's calls for a local week. The end day is exclusive."""
+    """Count one workspace's calls for a New York week. The end day is exclusive."""
     tenant_rows = (
-        admin_database(settings).table("tenants").select("id,name,timezone")
+        admin_database(settings).table("tenants").select("id,timezone")
         .eq("id", str(tenant_id)).execute().data or []
     )
     if not tenant_rows:
@@ -125,7 +123,8 @@ def weekly_client_report(
     if not isinstance(timezone_name, str) or not timezone_name.strip():
         raise ValueError("tenant timezone is missing")
     timezone_name = timezone_name.strip()
-    zone = ZoneInfo(timezone_name)
+    ZoneInfo(timezone_name)
+    zone = ZoneInfo(REPORT_TIMEZONE)
     start_day, end_day = _resolve_dates(week_start, week_end, datetime.now(zone).date())
     local_start = datetime.combine(start_day, time.min, tzinfo=zone)
     local_end = datetime.combine(end_day, time.min, tzinfo=zone)
@@ -162,25 +161,48 @@ def weekly_client_report(
     reason_missing = column_missing or (
         bool(voice) and all(call.disconnection_reason is None for call in voice)
     )
-    raw_name = tenant_rows[0].get("name")
-    client_name = " ".join(raw_name.split()) if isinstance(raw_name, str) else ""
     return WeeklyReport(
-        client_name=client_name,
         timezone_name=timezone_name,
         week_start=local_start,
         week_end=local_end,
         business_hours=hours,
         buffer_minutes=settings.after_hours_buffer_minutes,
         counts=weekly_counts(records, timezone_name, {workspace: hours}, settings.after_hours_buffer_minutes),
+        voice_calls=len(voice),
         reason_missing=reason_missing,
     )
+
+
+def format_business_hours(hours: object) -> str:
+    if not isinstance(hours, dict):
+        return "missing"
+    parts: list[str] = []
+    for day in _WEEKDAYS:
+        windows = hours.get(day, [])
+        if not isinstance(windows, list) or not windows:
+            parts.append(f"{day} closed")
+            continue
+        spans = [
+            f"{item[0]}-{item[1]}"
+            for item in windows
+            if isinstance(item, (list, tuple)) and len(item) == 2
+        ]
+        parts.append(f"{day} {', '.join(spans)}" if spans else f"{day} closed")
+    return "; ".join(parts)
+
+
+def format_week(report: WeeklyReport) -> str:
+    start = report.week_start.strftime("%Y-%m-%d %H:%M")
+    end = report.week_end.strftime("%Y-%m-%d %H:%M")
+    return f"{start} to {end} {REPORT_TIMEZONE} (start inclusive, end exclusive)"
 
 
 def _resolve_dates(start: date | None, end: date | None, today: date) -> tuple[date, date]:
     if start is None:
         if end is not None:
             raise ValueError("start date is required when end date is set")
-        # Last completed Monday–Sunday week. The end Monday has already started.
+        # Last completed Monday–Sunday week. On Monday this is the previous Monday
+        # 00:00 inclusive through this Monday 00:00 exclusive.
         week_end = today - timedelta(days=today.weekday())
         return week_end - timedelta(days=7), week_end
     resolved_end = start + timedelta(days=7) if end is None else end

@@ -213,7 +213,7 @@ response have no count.
 
 ## Weekly report
 
-`scripts/weekly_report.py` counts one workspace's calls for a local week. It imports the main `app` package and reads settings from the repository root `.env` and the process environment. Run it from the repository root. Dates are local days in the tenant timezone: the start is inclusive and the end is exclusive. Omit both dates to use the last completed Monday–Sunday week. Omit `--end-date` to use seven days after `--start-date`.
+`scripts/weekly_report.py` prints one workspace's call counts. It does not send the weekly email. Scheduled mail is described in the repository README. The script imports the main `app` package and reads settings from the repository root `.env` and the process environment. Run it from the repository root. Dates are America/New_York days: the start is inclusive and the end is exclusive. Omit both dates to use the last completed Monday–Sunday week (previous Monday 00:00 through this Monday 00:00 when today is Monday). Omit `--end-date` to use seven days after `--start-date`. After-hours counts still use the tenant timezone.
 
 ```bash
 python scripts/weekly_report.py --tenant-id TENANT_UUID --workspace-id WORKSPACE_UUID --start-date YYYY-MM-DD
@@ -223,23 +223,21 @@ python scripts/weekly_report.py --tenant-id TENANT_UUID --workspace-id WORKSPACE
 | --- | --- |
 | `--tenant-id` | Tenant UUID |
 | `--workspace-id` | Workspace UUID for that tenant |
-| `--start-date` | First local day, inclusive, as `YYYY-MM-DD`. Optional |
-| `--end-date` | Local end day, exclusive, as `YYYY-MM-DD`. Optional; requires `--start-date` |
+| `--start-date` | First America/New_York day, inclusive, as `YYYY-MM-DD`. Optional |
+| `--end-date` | America/New_York end day, exclusive, as `YYYY-MM-DD`. Optional; requires `--start-date` |
 
-On success the script prints the client name, timezone, week range, business hours, and these counts. Missing business hours or a missing timezone is an error and does not print `After Hours Calls Received: 0`.
+On success the script prints the tenant timezone, the America/New_York week, business hours, and these counts. Missing business hours or a missing timezone is an error and does not print `After Hours Calls Received: 0`.
 
 ```
-client: Client Name
 tenant: TENANT_UUID
 workspace: WORKSPACE_UUID
-timezone: America/New_York
+timezone: America/Chicago
 week: YYYY-MM-DD 00:00 to YYYY-MM-DD 00:00 America/New_York (start inclusive, end exclusive)
 business_hours: mon 09:00-17:00; tue 09:00-17:00; wed 09:00-17:00; thu 09:00-17:00; fri 09:00-17:00; sat closed; sun closed (opening buffer 5 min)
 Total Calls Answered: 0
 After Hours Calls Received: 0
 Total Bookings: 0
 Successful Call Transfers: 0
-Unclassified Calls: 0
 ```
 
 A week where `disconnection_reason` is missing or null on every call prints `warning: disconnection_reason is missing or null for every call this week`. `bookings` or `transfers` greater than `answered` prints a warning too.

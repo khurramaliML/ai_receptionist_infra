@@ -1,4 +1,15 @@
 from dataclasses import dataclass
+from email.headerregistry import Address
+
+from app.values import single_line
+
+
+def from_address(sender_name: str, sender_email: str | None, host_email: str) -> str:
+    """Same From header the call summaries use: workspace sender, or HOST_EMAIL."""
+    return str(Address(
+        display_name=single_line(sender_name, 200),
+        addr_spec=sender_email or host_email,
+    ))
 
 
 @dataclass(frozen=True)
