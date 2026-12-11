@@ -1,5 +1,4 @@
 import logging
-from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
 
 import httpx
@@ -30,7 +29,7 @@ def is_credit_exhausted(payload: dict) -> bool:
 
 
 def build_credit_context(
-    call: CreditExhaustedCall, tenant: Tenant, workspace: TenantWorkspace, cooldown_minutes: int,
+    call: CreditExhaustedCall, tenant: Tenant, workspace: TenantWorkspace,
 ) -> dict[str, str]:
     started = call.start_timestamp if call.start_timestamp is not None else call.end_timestamp
     return {
@@ -41,7 +40,6 @@ def build_credit_context(
             f"The Retell workspace {workspace.name} has no credits left."
         ),
         "call_datetime": format_call_datetime(started, tenant.timezone),
-        "cooldown_until": _cooldown_until(cooldown_minutes, tenant.timezone),
     }
 
 
@@ -81,17 +79,13 @@ def slack_message(context: dict[str, str]) -> dict:
             {"type": "header", "text": {"type": "plain_text", "text": "Credits exhausted"}},
             {"type": "section", "text": {"type": "mrkdwn", "text": (
                 f"{_mrkdwn(context['summary'])}\n\n"
-                "Buy credits for this workspace, or confirm auto-recharge succeeded."
+                "Buy credits for this workspace."
             )}},
             {"type": "section", "fields": [
                 _field("Business", context["business_name"]),
                 _field("Workspace", context["workspace_name"]),
                 _field("Time", context["call_datetime"]),
             ]},
-            {"type": "context", "elements": [{"type": "mrkdwn", "text": (
-                "Reason: credit balance is zero. No further alerts for this workspace "
-                f"until {_mrkdwn(context['cooldown_until'])}."
-            )}]},
         ],
     }
 
@@ -107,11 +101,6 @@ def post_credit_slack(url: str, message: dict) -> bool:
     except Exception as exc:
         logger.error("credit_alert_slack_failed error_class=%s", type(exc).__name__)
     return False
-
-
-def _cooldown_until(minutes: int, timezone_name: str) -> str:
-    deadline = datetime.now(UTC) + timedelta(minutes=minutes)
-    return format_call_datetime(int(deadline.timestamp() * 1000), timezone_name)
 
 
 def _field(label: str, value: str) -> dict:

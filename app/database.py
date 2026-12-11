@@ -123,7 +123,7 @@ def record_call(
 def record_credit_exhausted_call(
     settings: Settings, tenant: Tenant, workspace: TenantWorkspace, call: CreditExhaustedCall,
 ) -> CreditAlertOutcome:
-    context = build_credit_context(call, tenant, workspace, settings.credit_alert_cooldown_minutes)
+    context = build_credit_context(call, tenant, workspace)
     job, notification_data = credit_email_job(settings, workspace, context)
     ended_at = (
         datetime.fromtimestamp(call.end_timestamp / 1000, UTC)
