@@ -19,6 +19,14 @@
     .content {padding:30px 22px !important;}
     .details {padding:16px !important;}
     h1 {font-size:32px !important;line-height:38px !important;}
+    .detail-table,
+    .detail-table tbody,
+    .detail-table tr,
+    .detail-label,
+    .detail-value {display:block !important;width:100% !important;max-width:100% !important;}
+    .detail-label {padding:10px 0 0 !important;text-align:left !important;}
+    .detail-value {padding:1px 0 12px !important;text-align:left !important;overflow-wrap:break-word !important;word-break:normal !important;}
+    .detail-table tr:last-child .detail-value {padding-bottom:0 !important;}
   }
 </style>
 </head>
@@ -35,7 +43,7 @@
 <p style="margin:0 0 28px;font-size:16px;line-height:26px;color:#203c34;">Buy credits for this workspace.</p>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#eef3f0" style="width:100%;background-color:#eef3f0;"><tr><td class="details" style="padding:24px;">
 <h2 style="margin:0 0 12px;font-size:18px;line-height:26px;font-weight:bold;color:#203c34;">Call details</h2>
-<table aria-label="Call details" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><th scope="row" width="168" valign="top" style="width:168px;padding:9px 16px 9px 0;text-align:left;font-size:14px;line-height:22px;font-weight:400;color:#52615d;">Business</th><td valign="top" style="padding:9px 0;font-size:16px;line-height:24px;color:#203c34;overflow-wrap:anywhere;word-break:break-word;">{{business_name}}</td></tr><tr><th scope="row" width="168" valign="top" style="width:168px;padding:9px 16px 9px 0;text-align:left;font-size:14px;line-height:22px;font-weight:400;color:#52615d;">Retell workspace</th><td valign="top" style="padding:9px 0;font-size:16px;line-height:24px;color:#203c34;overflow-wrap:anywhere;word-break:break-word;">{{workspace_name}}</td></tr><tr><th scope="row" width="168" valign="top" style="width:168px;padding:9px 16px 9px 0;text-align:left;font-size:14px;line-height:22px;font-weight:400;color:#52615d;">Time</th><td valign="top" style="padding:9px 0;font-size:16px;line-height:24px;color:#203c34;overflow-wrap:anywhere;word-break:break-word;">{{call_datetime}}</td></tr><tr><th scope="row" width="168" valign="top" style="width:168px;padding:9px 16px 9px 0;text-align:left;font-size:14px;line-height:22px;font-weight:400;color:#52615d;">Reason</th><td valign="top" style="padding:9px 0;font-size:16px;line-height:24px;color:#203c34;overflow-wrap:anywhere;word-break:break-word;">Credit balance is zero</td></tr></table>
+<table class="detail-table" aria-label="Call details" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><th class="detail-label" scope="row" width="168" valign="top" style="width:168px;padding:9px 16px 9px 0;text-align:left;font-size:14px;line-height:22px;font-weight:400;color:#52615d;">Business</th><td class="detail-value" valign="top" style="padding:9px 0;font-size:16px;line-height:24px;color:#203c34;overflow-wrap:break-word;">{{business_name}}</td></tr><tr><th class="detail-label" scope="row" width="168" valign="top" style="width:168px;padding:9px 16px 9px 0;text-align:left;font-size:14px;line-height:22px;font-weight:400;color:#52615d;">Retell workspace</th><td class="detail-value" valign="top" style="padding:9px 0;font-size:16px;line-height:24px;color:#203c34;overflow-wrap:break-word;">{{workspace_name}}</td></tr><tr><th class="detail-label" scope="row" width="168" valign="top" style="width:168px;padding:9px 16px 9px 0;text-align:left;font-size:14px;line-height:22px;font-weight:400;color:#52615d;">Time</th><td class="detail-value" valign="top" style="padding:9px 0;font-size:16px;line-height:24px;color:#203c34;overflow-wrap:break-word;">{{call_datetime}}</td></tr><tr><th class="detail-label" scope="row" width="168" valign="top" style="width:168px;padding:9px 16px 9px 0;text-align:left;font-size:14px;line-height:22px;font-weight:400;color:#52615d;">Reason</th><td class="detail-value" valign="top" style="padding:9px 0;font-size:16px;line-height:24px;color:#203c34;overflow-wrap:break-word;">Credit balance is zero</td></tr></table>
 </td></tr></table>
 </td></tr></table>
 <!--[if mso]></td></tr></table><![endif]-->
