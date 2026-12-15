@@ -11,6 +11,15 @@ from app.config import Settings
 from app.supabase_client import admin_database
 
 _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_DAY_NAMES = {
+    "mon": "Monday",
+    "tue": "Tuesday",
+    "wed": "Wednesday",
+    "thu": "Thursday",
+    "fri": "Friday",
+    "sat": "Saturday",
+    "sun": "Sunday",
+}
 REPORT_TIMEZONE = "America/New_York"
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _PAGE = 1000
@@ -178,23 +187,24 @@ def format_business_hours(hours: object) -> str:
         return "missing"
     parts: list[str] = []
     for day in _WEEKDAYS:
+        label = _DAY_NAMES[day]
         windows = hours.get(day, [])
         if not isinstance(windows, list) or not windows:
-            parts.append(f"{day} closed")
+            parts.append(f"{label} closed")
             continue
         spans = [
             f"{item[0]}-{item[1]}"
             for item in windows
             if isinstance(item, (list, tuple)) and len(item) == 2
         ]
-        parts.append(f"{day} {', '.join(spans)}" if spans else f"{day} closed")
+        parts.append(f"{label} {', '.join(spans)}" if spans else f"{label} closed")
     return "; ".join(parts)
 
 
 def format_week(report: WeeklyReport) -> str:
     start = report.week_start.strftime("%Y-%m-%d %H:%M")
     end = report.week_end.strftime("%Y-%m-%d %H:%M")
-    return f"{start} to {end} {REPORT_TIMEZONE} (start inclusive, end exclusive)"
+    return f"{start} to {end} {REPORT_TIMEZONE}"
 
 
 def _resolve_dates(start: date | None, end: date | None, today: date) -> tuple[date, date]:

@@ -135,17 +135,13 @@ def _queue_workspace(
         f"Lumière Weekly Call Report – {single_line(workspace_name, 120)}"
         f" – Week of {period}"
     )
-    hours = (
-        f"{format_business_hours(report.business_hours)}"
-        f" (opening buffer {report.buffer_minutes} min)"
-    )
     counts = report.counts
     email = weekly_report_email(recipient, subject, {
         "business_name": single_line(tenant_name, 200),
         "tenant_name": single_line(tenant_name, 200),
         "workspace_name": single_line(workspace_name, 200),
         "week": format_week(report),
-        "business_hours": hours,
+        "business_hours": format_business_hours(report.business_hours),
         "answered": str(counts.answered),
         "after_hours": str(counts.after_hours),
         "bookings": str(counts.bookings),
