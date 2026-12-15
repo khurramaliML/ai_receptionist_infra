@@ -1,5 +1,5 @@
 import logging
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -130,16 +130,18 @@ def _queue_workspace(
     sender_email = customer_email(raw_sender) if isinstance(raw_sender, str) else None
     sender_name = workspace.get("sender_name") if isinstance(workspace.get("sender_name"), str) else ""
     sender = from_address(sender_name, sender_email, settings.host_email)
+    # period_end is exclusive (next Monday 00:00). The subject names the last day included.
+    last_day = (period_end - timedelta(days=1)).isoformat()
     subject = (
         f"Lumière Weekly Call Report – {single_line(workspace_name, 120)}"
-        f" – Week of {period}"
+        f" – From {period} to {last_day}"
     )
     counts = report.counts
     email = weekly_report_email(recipient, subject, {
         "business_name": single_line(tenant_name, 200),
         "tenant_name": single_line(tenant_name, 200),
         "workspace_name": single_line(workspace_name, 200),
-        "week": format_week(report),
+        "week": _week_lines(format_week(report)),
         "business_hours": format_business_hours(report.business_hours),
         "answered": str(counts.answered),
         "after_hours": str(counts.after_hours),
@@ -170,6 +172,18 @@ def _queue_workspace(
         tenant_id, workspace_id, period,
     )
     return 0
+
+
+def _week_lines(shown: str) -> str:
+    """One timestamp per line so a narrow inbox does not split a time from its date."""
+    pieces = shown.split(" ")
+    if len(pieces) < 5:
+        return shown
+    lines = [f"{pieces[0]} {pieces[1]}", f"to {pieces[3]} {pieces[4]}"]
+    zone = " ".join(pieces[5:])
+    if zone:
+        lines.append(zone)
+    return "\n".join(lines)
 
 
 def _already_queued(settings: Settings, workspace_id: UUID, period: str) -> bool:
