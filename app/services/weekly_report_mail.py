@@ -10,7 +10,6 @@ from app.config import Settings
 from app.services.dispatch import customer_email, weekly_report_email
 from app.services.mailer import from_address
 from app.services.weekly_report import (
-    REPORT_TIMEZONE,
     _every,
     _resolve_dates,
     format_business_hours,
@@ -26,8 +25,8 @@ _CONFLICT = "workspace_id,period_start_date"
 
 
 def queue_weekly_reports(settings: Settings, now: datetime) -> int:
-    """Queue one owner email per workspace that had voice calls in the New York week."""
-    local = now.astimezone(ZoneInfo(REPORT_TIMEZONE))
+    """Queue one owner email per workspace that had voice calls in the report-timezone week."""
+    local = now.astimezone(ZoneInfo(settings.report_timezone))
     period_start, period_end = _resolve_dates(None, None, local.date())
     queued = 0
     database_error: Exception | None = None

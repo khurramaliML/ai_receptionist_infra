@@ -71,6 +71,7 @@ Fill in `.env`. The process exits on startup if a required value is missing or i
 | `EMAIL_WORKER_DRAIN_SECONDS` | no | Seconds each worker loop drains before it polls again. Default 3600. Range above 0 through 86400 |
 | `AFTER_HOURS_BUFFER_MINUTES` | no | Minutes after opening that still count as after-hours. Closing time is not moved earlier. Default 5 |
 | `WEEKLY_REPORT_INVOKE_SECRET` | yes | Bearer token for `POST /internal/weekly-reports`. Must match the Vault secret `weekly_report_secret` |
+| `REPORT_TIMEZONE` | no | IANA timezone for the weekly report week. Default `America/New_York`. An unknown name stops startup |
 | `ALERTS_EMAIL_RECEIVERS` | no | Comma-separated ops addresses for credit-exhaustion alerts. Empty sends no email. Duplicates are rejected |
 | `SLACK_RETELL_ALERT_WEBHOOK_URL` | no | Slack Incoming Webhook for the same alert. When set, the URL must be `https://hooks.slack.com/services/...`. Empty posts nothing |
 | `CREDIT_ALERT_COOLDOWN_MINUTES` | no | Minutes before another credit alert for the same workspace. Default 60. Range 1 through 1440 |
@@ -134,18 +135,18 @@ The worker records Resend acceptance and the provider email ID in `email_deliver
 
 ## Weekly report
 
-Supabase Cron queues one email per workspace every Monday at 8:00 AM America/New_York, and again at 9:00 AM for any workspace the first pass did not queue. The job is `weekly-report-enqueue` with schedule `0 12-14 * * 1` (UTC). Noon and 1:00 PM UTC cover 8:00 and 9:00 during daylight time. 1:00 and 2:00 PM UTC cover those hours during standard time. The extra tick falls on 7:00 or 10:00 and the route skips it. The job calls `enqueue_weekly_report_tick()`, which reads two Vault secrets and POSTs to the API:
+Supabase Cron queues one email per workspace on each Monday tick, and a later tick queues any workspace an earlier tick missed. The job is `weekly-report-enqueue` with schedule `0 13-15 * * 1` (UTC): Monday at 13:00, 14:00, and 15:00 UTC. The route does not check the hour or the weekday. The job calls `enqueue_weekly_report_tick()`, which reads two Vault secrets and POSTs to the API:
 
 ```sql
 select vault.create_secret('https://YOUR_HOST/internal/weekly-reports', 'weekly_report_url');
 select vault.create_secret('SAME_VALUE_AS_WEEKLY_REPORT_INVOKE_SECRET', 'weekly_report_secret');
 ```
 
-`WEEKLY_REPORT_INVOKE_SECRET` is the bearer token. `POST /internal/weekly-reports` checks that token, then the current hour in America/New_York. Hours 8 and 9 insert one pending `email_deliveries` row for each active tenant's workspace that had at least one voice call, then drain the outbox in that request. The drain calls `claim_receptionist_delivery` and posts to Resend, the same path as `call_analyzed` and `chat_analyzed`, so the mail leaves without a separate worker process. The drain also sends any other due call or chat row. Any other hour returns `{"status":"skipped"}`, so a missed 9:00 pass is not repeated at 10:00. A successful pass returns `{"status":"accepted","queued":N}`. The week is the Monday–Sunday that just ended in America/New_York: the previous Monday 00:00 inclusive through this Monday 00:00 exclusive. Monday 2026-12-14 08:00 reports Monday 2026-12-07 00:00 through Monday 2026-12-14 00:00. After-hours counts still use each workspace's business hours in `tenants.timezone`.
+`WEEKLY_REPORT_INVOKE_SECRET` is the bearer token. `POST /internal/weekly-reports` checks that token, then inserts one pending `email_deliveries` row for each active tenant's workspace that had at least one voice call, then drains the outbox in that request. The drain calls `claim_receptionist_delivery` and posts to Resend, the same path as `call_analyzed` and `chat_analyzed`, so the mail leaves without a separate worker process. The drain also sends any other due call or chat row. A successful pass returns `{"status":"accepted","queued":N}`. The week is the Monday–Sunday that just ended in `REPORT_TIMEZONE`: the previous Monday 00:00 inclusive through this Monday 00:00 exclusive when the call arrives on Monday. With `America/New_York`, Monday 2026-12-14 reports Monday 2026-12-07 00:00 through Monday 2026-12-14 00:00. After-hours counts still use each workspace's business hours in `tenants.timezone`.
 
-The subject is `Lumière Weekly Call Report – {Workspace Name} – Week of {YYYY-MM-DD}`. The body uses the same HTML shell as the call summary. The queue row stores the Resend body on `email_deliveries.send_payload` and is unique on `(workspace_id, period_start_date)`, so a workspace and week already queued are left alone. The 9:00 pass only fills workspaces the 8:00 pass did not queue, then drains whatever is still due. Retries use the same backoff as call and chat mail. The worker claims whatever is still due after the request returns.
+The subject is `Lumière Weekly Call Report – {Workspace Name} – Week of {YYYY-MM-DD}`. The body uses the same HTML shell as the call summary. The queue row stores the Resend body on `email_deliveries.send_payload` and is unique on `(workspace_id, period_start_date)`, so a workspace and week already queued are left alone. A later Monday tick only fills workspaces an earlier tick did not queue, then drains whatever is still due. Retries use the same backoff as call and chat mail. The worker claims whatever is still due after the request returns.
 
-The same counts can be printed without sending mail. Dates are America/New_York days. Omit both dates to use that same completed week. Omit `--end-date` to use seven days after `--start-date`.
+The same counts can be printed without sending mail. Dates are `REPORT_TIMEZONE` days. Omit both dates to use that same completed week. Omit `--end-date` to use seven days after `--start-date`.
 
 ```bash
 uv run python scripts/weekly_report.py --tenant-id TENANT_UUID --workspace-id WORKSPACE_UUID --start-date YYYY-MM-DD
@@ -155,8 +156,8 @@ uv run python scripts/weekly_report.py --tenant-id TENANT_UUID --workspace-id WO
 | --- | --- |
 | `--tenant-id` | Tenant UUID |
 | `--workspace-id` | Workspace UUID for that tenant |
-| `--start-date` | First America/New_York day, inclusive, as `YYYY-MM-DD`. Optional |
-| `--end-date` | America/New_York end day, exclusive, as `YYYY-MM-DD`. Optional; requires `--start-date` |
+| `--start-date` | First `REPORT_TIMEZONE` day, inclusive, as `YYYY-MM-DD`. Optional |
+| `--end-date` | `REPORT_TIMEZONE` end day, exclusive, as `YYYY-MM-DD`. Optional; requires `--start-date` |
 
 In an activated pip virtualenv, omit `uv run`.
 

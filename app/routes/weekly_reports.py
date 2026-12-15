@@ -11,7 +11,6 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings
-from app.services.weekly_report import REPORT_TIMEZONE
 from app.services.weekly_report_mail import queue_weekly_reports
 from app.worker import drain
 
@@ -29,9 +28,7 @@ class WeeklyReportResponse(BaseModel):
 async def weekly_reports(request: Request, settings: SettingsDep) -> WeeklyReportResponse:
     if not _authorized(request.headers.get("authorization"), settings):
         raise HTTPException(status_code=401, detail="Unauthorized")
-    now = datetime.now(ZoneInfo(REPORT_TIMEZONE))
-    if now.hour not in (8, 9):
-        return WeeklyReportResponse(status="skipped")
+    now = datetime.now(ZoneInfo(settings.report_timezone))
     queued = 0
     queue_error: Exception | None = None
     try:

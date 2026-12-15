@@ -3,6 +3,7 @@ import re
 from functools import lru_cache
 from typing import Annotated
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import dotenv_values
 from pydantic import EmailStr, Field, HttpUrl, SecretStr, field_validator
@@ -22,12 +23,25 @@ class Settings(BaseSettings):
     email_worker_requests_per_second: float = Field(default=5, gt=0, le=100)
     email_webhook_drain_seconds: float = Field(default=8, gt=0, le=120)
     weekly_report_drain_seconds: float = Field(default=240, gt=0, le=300)
+    report_timezone: str = "America/New_York"
     email_worker_drain_seconds: float = Field(default=3600, gt=0, le=86_400)
     max_body_bytes: int = Field(default=1_048_576, ge=1, le=5_000_000)
     after_hours_buffer_minutes: int = Field(default=5, ge=0)
     alerts_email_receivers: Annotated[list[EmailStr], NoDecode] = Field(default_factory=list)
     slack_retell_alert_webhook_url: HttpUrl | None = None
     credit_alert_cooldown_minutes: int = Field(default=60, ge=1, le=1440)
+
+    @field_validator("report_timezone")
+    @classmethod
+    def known_report_timezone(cls, value: str) -> str:
+        name = value.strip()
+        if not name:
+            raise ValueError("required")
+        try:
+            ZoneInfo(name)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("unknown timezone") from exc
+        return name
 
     @field_validator("alerts_email_receivers", mode="before")
     @classmethod

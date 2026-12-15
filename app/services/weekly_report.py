@@ -20,7 +20,6 @@ _DAY_NAMES = {
     "sat": "Saturday",
     "sun": "Sunday",
 }
-REPORT_TIMEZONE = "America/New_York"
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _PAGE = 1000
 _CALL_COLUMNS = (
@@ -119,7 +118,7 @@ def weekly_client_report(
     week_start: date | None = None,
     week_end: date | None = None,
 ) -> WeeklyReport | None:
-    """Count one workspace's calls for a New York week. The end day is exclusive."""
+    """Count one workspace's calls for one report-timezone week. The end day is exclusive."""
     tenant_rows = (
         admin_database(settings).table("tenants").select("id,timezone")
         .eq("id", str(tenant_id)).execute().data or []
@@ -133,7 +132,7 @@ def weekly_client_report(
         raise ValueError("tenant timezone is missing")
     timezone_name = timezone_name.strip()
     ZoneInfo(timezone_name)
-    zone = ZoneInfo(REPORT_TIMEZONE)
+    zone = ZoneInfo(settings.report_timezone)
     start_day, end_day = _resolve_dates(week_start, week_end, datetime.now(zone).date())
     local_start = datetime.combine(start_day, time.min, tzinfo=zone)
     local_end = datetime.combine(end_day, time.min, tzinfo=zone)
@@ -204,7 +203,9 @@ def format_business_hours(hours: object) -> str:
 def format_week(report: WeeklyReport) -> str:
     start = report.week_start.strftime("%Y-%m-%d %H:%M")
     end = report.week_end.strftime("%Y-%m-%d %H:%M")
-    return f"{start} to {end} {REPORT_TIMEZONE}"
+    zone = report.week_start.tzinfo
+    name = zone.key if isinstance(zone, ZoneInfo) else ""
+    return f"{start} to {end} {name}"
 
 
 def _resolve_dates(start: date | None, end: date | None, today: date) -> tuple[date, date]:
