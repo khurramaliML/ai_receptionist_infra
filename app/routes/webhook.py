@@ -23,8 +23,6 @@ from app.services.signature import verify_retell_signature
 from app.worker import drain
 
 # Retell's webhook budget is 10 seconds. Slack uses its own 3 second timeout.
-CREDIT_ALERT_DRAIN_SECONDS = 8
-
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -87,7 +85,7 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
     except (APIError, httpx.RequestError) as exc:
         raise _unavailable(exc) from None
     try:
-        await drain(max_seconds=8, settings=settings)
+        await drain(max_seconds=settings.email_webhook_drain_seconds, settings=settings)
     except Exception:
         logger.exception("email_drain_failed tenant_id=%s", tenant_id)
     return WebhookAccepted(status="accepted")
@@ -124,7 +122,7 @@ async def accept_credit_exhausted(
                              tenant_id, type(exc).__name__)
     if outcome.notify and settings.alerts_email_receivers:
         try:
-            await drain(max_seconds=CREDIT_ALERT_DRAIN_SECONDS, settings=settings)
+            await drain(max_seconds=settings.email_webhook_drain_seconds, settings=settings)
         except Exception:
             logger.exception("email_drain_failed tenant_id=%s", tenant_id)
     return WebhookAccepted(status="accepted")

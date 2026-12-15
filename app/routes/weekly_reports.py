@@ -18,8 +18,6 @@ from app.worker import drain
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/internal", tags=["internal"])
 SettingsDep = Annotated[Settings, Depends(get_settings)]
-# pg_net allows 300 seconds for this cron POST. Drain stops when the outbox is idle.
-WEEKLY_REPORT_DRAIN_SECONDS = 240
 
 
 class WeeklyReportResponse(BaseModel):
@@ -42,7 +40,7 @@ async def weekly_reports(request: Request, settings: SettingsDep) -> WeeklyRepor
         queue_error = exc
         logger.error("weekly_report_queue_failed error_class=%s", type(exc).__name__)
     try:
-        await drain(max_seconds=WEEKLY_REPORT_DRAIN_SECONDS, settings=settings)
+        await drain(max_seconds=settings.weekly_report_drain_seconds, settings=settings)
     except Exception:
         logger.exception("email_drain_failed")
     if queue_error is not None:

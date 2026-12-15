@@ -66,6 +66,9 @@ Fill in `.env`. The process exits on startup if a required value is missing or i
 | `HOST_EMAIL` | yes | Default sender address verified in Resend |
 | `EMAIL_MAX_RETRIES` | no | Additional send attempts after the initial one, default 2 |
 | `EMAIL_WORKER_REQUESTS_PER_SECOND` | no | Per-worker Resend pacing, default 5 |
+| `EMAIL_WEBHOOK_DRAIN_SECONDS` | no | Seconds the Retell webhook drains the outbox after a call, chat, or credit alert. Default 8. Range above 0 through 120 |
+| `WEEKLY_REPORT_DRAIN_SECONDS` | no | Seconds `POST /internal/weekly-reports` drains the outbox. Default 240. Stay inside the 300 second pg_net timeout. Range above 0 through 300 |
+| `EMAIL_WORKER_DRAIN_SECONDS` | no | Seconds each worker loop drains before it polls again. Default 3600. Range above 0 through 86400 |
 | `AFTER_HOURS_BUFFER_MINUTES` | no | Minutes after opening that still count as after-hours. Closing time is not moved earlier. Default 5 |
 | `WEEKLY_REPORT_INVOKE_SECRET` | yes | Bearer token for `POST /internal/weekly-reports`. Must match the Vault secret `weekly_report_secret` |
 | `ALERTS_EMAIL_RECEIVERS` | no | Comma-separated ops addresses for credit-exhaustion alerts. Empty sends no email. Duplicates are rejected |

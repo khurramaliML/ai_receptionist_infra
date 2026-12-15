@@ -210,7 +210,7 @@ async def run_worker() -> None:
     settings = get_settings()
     while True:
         # Local/daemon loop: drain in long slices, then idle-poll like the old worker.
-        processed = await drain(max_seconds=3600, settings=settings)
+        processed = await drain(max_seconds=settings.email_worker_drain_seconds, settings=settings)
         if processed == 0:
             await asyncio.sleep(2)
 
