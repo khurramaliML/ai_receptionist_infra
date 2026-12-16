@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Annotated
+from typing import Annotated, NoReturn
 from uuid import UUID
 
 import httpx
@@ -12,14 +12,15 @@ from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings, resolve_retell_secret
 from app.database import (
-    CreditAlertResultError, active_tenant, agent_workspace, record_call, record_credit_exhausted_call,
-    record_credit_slack_sent,
+    CreditAlertResultError, active_tenant, agent_workspace, claim_alert, queue_webhook_unauthorized_email,
+    record_call, record_credit_exhausted_call, record_credit_slack_sent,
 )
 from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent, CreditExhaustedCall, WebhookAccepted
 from app.models.tenant import Tenant
 from app.models.workspace import TenantWorkspace
 from app.services.credit_alert import is_credit_exhausted, post_credit_slack, slack_message
 from app.services.signature import verify_retell_signature
+from app.services.webhook_alert import slack_message as webhook_slack_message
 from app.worker import drain
 
 # Retell's webhook budget is 10 seconds. Slack uses its own 3 second timeout.
@@ -39,7 +40,7 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
 
     signature = request.headers.get("x-retell-signature")
     if not signature:
-        raise HTTPException(status_code=401, detail="Unauthorized")
+        await _reject_unauthorized(settings, tenant_id, "missing_signature", None, None)
 
     # Use the payload to select the signing key, then verify the original body.
     try:
@@ -52,17 +53,24 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
     is_chat = isinstance(event_type, str) and event_type.startswith("chat_")
     activity_key = "chat" if is_chat or (event_type == "transcript_updated" and "call" not in payload) else "call"
     activity = payload.get(activity_key)
-    agent_id = activity.get("agent_id") if isinstance(activity, dict) else None
-    if not isinstance(agent_id, str) or not 1 <= len(agent_id) <= 255 or "\x00" in agent_id:
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    raw_agent_id = activity.get("agent_id") if isinstance(activity, dict) else None
+    agent_id = _usable_agent_id(raw_agent_id)
+    if agent_id is None:
+        await _reject_unauthorized(settings, tenant_id, "missing_agent_id", None, None)
     try:
         tenant = await run_in_threadpool(active_tenant, settings, tenant_id)
         workspace = await run_in_threadpool(agent_workspace, settings, tenant_id, agent_id) if tenant else None
         secret = await run_in_threadpool(resolve_retell_secret, workspace.secret_key_ref) if workspace else None
     except (APIError, httpx.RequestError, ValidationError, OSError) as exc:
         raise _unavailable(exc) from None
-    if tenant is None or workspace is None or secret is None or not verify_retell_signature(decoded, signature, secret):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    if tenant is None:
+        await _reject_unauthorized(settings, tenant_id, "unknown_tenant", agent_id, None)
+    if workspace is None:
+        await _reject_unauthorized(settings, tenant_id, "unknown_agent", agent_id, None)
+    if secret is None:
+        await _reject_unauthorized(settings, tenant_id, "missing_signing_key", agent_id, workspace.id)
+    if not verify_retell_signature(decoded, signature, secret):
+        await _reject_unauthorized(settings, tenant_id, "invalid_signature", agent_id, workspace.id)
     if is_credit_exhausted(payload):
         return await accept_credit_exhausted(tenant_id, settings, tenant, workspace, payload)
     if event_type not in ("call_analyzed", "chat_analyzed"):
@@ -126,6 +134,57 @@ async def accept_credit_exhausted(
         except Exception:
             logger.exception("email_drain_failed tenant_id=%s", tenant_id)
     return WebhookAccepted(status="accepted")
+
+
+def _usable_agent_id(value: object) -> str | None:
+    if isinstance(value, str) and 1 <= len(value) <= 255 and "\x00" not in value:
+        return value
+    return None
+
+
+async def _reject_unauthorized(
+    settings: Settings,
+    tenant_id: UUID,
+    reason: str,
+    agent_id: str | None,
+    workspace_id: UUID | None,
+) -> NoReturn:
+    channels_configured = (
+        settings.slack_retell_alert_webhook_url is not None or bool(settings.alerts_email_receivers)
+    )
+    if channels_configured:
+        try:
+            claimed = await run_in_threadpool(
+                claim_alert, settings, tenant_id, reason, agent_id, workspace_id,
+            )
+            if claimed is not None:
+                if settings.alerts_email_receivers:
+                    try:
+                        await run_in_threadpool(
+                            queue_webhook_unauthorized_email,
+                            settings, tenant_id, reason, agent_id, workspace_id, claimed,
+                        )
+                    except Exception as exc:
+                        logger.error(
+                            "webhook_alert_email_failed tenant_id=%s reason=%s error_class=%s",
+                            tenant_id, reason, type(exc).__name__,
+                        )
+                if settings.slack_retell_alert_webhook_url is not None:
+                    await run_in_threadpool(
+                        post_credit_slack,
+                        str(settings.slack_retell_alert_webhook_url),
+                        webhook_slack_message(reason, tenant_id, agent_id, workspace_id),
+                    )
+                if settings.alerts_email_receivers:
+                    try:
+                        await drain(max_seconds=settings.email_webhook_drain_seconds, settings=settings)
+                    except Exception:
+                        logger.exception("email_drain_failed tenant_id=%s", tenant_id)
+        except Exception:
+            logger.exception(
+                "webhook_unauthorized_alert_failed tenant_id=%s reason=%s", tenant_id, reason,
+            )
+    raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 def _unavailable(exc: Exception) -> HTTPException:

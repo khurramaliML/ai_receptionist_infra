@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     alerts_email_receivers: Annotated[list[EmailStr], NoDecode] = Field(default_factory=list)
     slack_retell_alert_webhook_url: HttpUrl | None = None
     credit_alert_cooldown_minutes: int = Field(default=60, ge=1, le=1440)
+    webhook_alert_cooldown_minutes: int = Field(default=30, ge=1, le=1440)
 
     @field_validator("report_timezone")
     @classmethod

@@ -1,9 +1,12 @@
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.headerregistry import Address
 from uuid import UUID
 
+import httpx
 import phonenumbers
+from postgrest.exceptions import APIError
 
 from app.config import Settings
 from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent, CreditExhaustedCall
@@ -13,8 +16,12 @@ from app.services.context import normalize_request_type
 from app.services.credit_alert import CREDIT_SLACK_KIND, build_credit_context, credit_email_job
 from app.services.dispatch import customer_email, emails_for_event
 from app.services.mailer import from_address
+from app.services.webhook_alert import EMAIL_KIND as WEBHOOK_UNAUTHORIZED_KIND
+from app.services.webhook_alert import webhook_unauthorized_email_job
 from app.supabase_client import admin_database
 from app.values import e164_phone, single_line
+
+logger = logging.getLogger(__name__)
 
 
 class CreditAlertResultError(Exception):
@@ -149,6 +156,107 @@ def record_credit_exhausted_call(
     return CreditAlertOutcome(
         notify=inserted_at is not None and alert, post_slack=post_slack, context=context,
     )
+
+
+def claim_alert(
+    settings: Settings,
+    tenant_id: UUID,
+    reason: str,
+    agent_id: str | None,
+    workspace_id: UUID | None,
+) -> datetime | None:
+    # The unique key is the slot. Insert claims it. A duplicate updates that row
+    # only when updated_at is older than the cooldown, so one caller wins.
+    now = datetime.now(UTC)
+    slot = {
+        "tenant_id": str(tenant_id),
+        "type": "webhook_error",
+        "reason": reason,
+        "agent_id": agent_id,
+        "workspace_id": None if workspace_id is None else str(workspace_id),
+        "updated_at": now.isoformat(),
+    }
+    db = admin_database(settings)
+    try:
+        inserted = db.table("alerts").insert(slot).execute().data
+    except APIError as exc:
+        if exc.code != "23505":
+            _log_alert_claim_failure(tenant_id, reason, exc)
+            return None
+        inserted = None
+    except httpx.RequestError as exc:
+        _log_alert_claim_failure(tenant_id, reason, exc)
+        return None
+    if inserted is not None:
+        return _alert_claimed_at(inserted, tenant_id, reason)
+
+    cutoff = (now - timedelta(minutes=settings.webhook_alert_cooldown_minutes)).isoformat()
+    try:
+        updated = (
+            db.table("alerts").update({
+                "agent_id": slot["agent_id"],
+                "workspace_id": slot["workspace_id"],
+                "updated_at": slot["updated_at"],
+            })
+            .eq("tenant_id", slot["tenant_id"]).eq("type", slot["type"]).eq("reason", reason)
+            .lt("updated_at", cutoff).execute().data
+        )
+    except (APIError, httpx.RequestError) as exc:
+        _log_alert_claim_failure(tenant_id, reason, exc)
+        return None
+    if not updated:
+        return None
+    return _alert_claimed_at(updated, tenant_id, reason)
+
+
+def _log_alert_claim_failure(tenant_id: UUID, reason: str, error: object) -> None:
+    logger.error(
+        "webhook_alert_claim_failed tenant_id=%s reason=%s error_class=%s",
+        tenant_id, reason, type(error).__name__,
+    )
+
+
+def _alert_claimed_at(data: object, tenant_id: UUID, reason: str) -> datetime | None:
+    # (tenant_id, type, reason) is unique, so a claim is one row.
+    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
+        _log_alert_claim_failure(tenant_id, reason, data)
+        return None
+    value = data[0].get("updated_at")
+    if not isinstance(value, str):
+        _log_alert_claim_failure(tenant_id, reason, value)
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        _log_alert_claim_failure(tenant_id, reason, exc)
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def queue_webhook_unauthorized_email(
+    settings: Settings,
+    tenant_id: UUID,
+    reason: str,
+    agent_id: str | None,
+    workspace_id: UUID | None,
+    claimed_at: datetime,
+) -> None:
+    job = webhook_unauthorized_email_job(settings, tenant_id, reason, agent_id, workspace_id)
+    admin_database(settings).table("email_deliveries").insert({
+        "tenant_id": str(tenant_id),
+        "retell_call_id": None,
+        "email_kind": job["email_kind"],
+        "recipient_role": job["recipient_role"],
+        "recipient_email": job["recipient_email"],
+        "status": "pending",
+        "next_attempt_at": datetime.now(UTC).isoformat(),
+        "idempotency_key": (
+            f"{WEBHOOK_UNAUTHORIZED_KIND}/{tenant_id}/{reason}/{claimed_at.isoformat()}"
+        ),
+        "send_payload": job["send_payload"],
+    }).execute()
 
 
 def record_credit_slack_sent(settings: Settings, tenant_id: UUID, call_id: str) -> None:
