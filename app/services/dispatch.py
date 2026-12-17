@@ -22,6 +22,11 @@ _OWNER_RESCHEDULE = "owner-reschedule.html"
 _CUSTOMER_RESCHEDULE = "customer-reschedule.html"
 _OWNER_CANCELLATION = "owner-cancellation.html"
 _CUSTOMER_CANCELLATION = "customer-cancellation.html"
+_WEEKLY_REPORT = "weekly-report.html"
+
+
+def weekly_report_email(recipient: str, subject: str, context: dict[str, str]) -> OutboundEmail:
+    return _email("owner", recipient, _WEEKLY_REPORT, subject, context)
 
 
 def emails_for_event(
@@ -44,7 +49,7 @@ def emails_for_event(
             "owner",
             tenant.owner_email,
             _SUMMARY_FAILED if failed else _SUMMARY,
-            f"Important: {summary_subject}" if failed else summary_subject,
+            f"[Action Required] Summary: {caller} — {request_label} not confirmed" if failed else summary_subject,
             context,
         )
     ]
