@@ -13,7 +13,9 @@ from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent, CreditExhaus
 from app.models.tenant import Tenant
 from app.models.workspace import TenantWorkspace
 from app.services.context import normalize_request_type
-from app.services.credit_alert import CREDIT_SLACK_KIND, build_credit_context, credit_email_job
+from app.services.credit_alert import (
+    CREDIT_SLACK_KIND, build_credit_context, credit_email_job,
+)
 from app.services.dispatch import customer_email, emails_for_event
 from app.services.mailer import from_address
 from app.services.webhook_alert import EMAIL_KIND as WEBHOOK_UNAUTHORIZED_KIND
@@ -141,10 +143,19 @@ def record_credit_exhausted_call(
     )
     db = admin_database(settings)
     inserted_at = _insert_credit_call(db, tenant, workspace, call, ended_at, notification_data)
-    created_at = inserted_at or _stored_credit_call_time(db, tenant.id, call.call_id)
-    alert = _first_credit_call_in_window(
-        db, tenant.id, workspace.id, call.call_id, created_at, settings.credit_alert_cooldown_minutes,
+    channels = (
+        settings.slack_retell_alert_webhook_url is not None
+        or bool(settings.alerts_email_receivers)
     )
+    if inserted_at is not None and channels:
+        claimed = claim_alert(
+            settings, tenant.id, "credit_exhausted", call.agent_id, workspace.id,
+            "credit_exhausted", settings.credit_alert_cooldown_minutes, call.call_id,
+        )
+        alert = claimed is not None
+    else:
+        # Redelivery keeps the slot clock. The stored call id is the winner.
+        alert = inserted_at is None and _credit_slot_call_id(db, tenant.id, workspace.id) == call.call_id
     if alert and job is not None:
         _queue_credit_email(db, tenant.id, call.call_id, job)
     # A repeated call id still queues a missing ops email. Slack is posted again until one post succeeds.
@@ -164,16 +175,20 @@ def claim_alert(
     reason: str,
     agent_id: str | None,
     workspace_id: UUID | None,
+    alert_type: str,
+    cooldown_minutes: int,
+    retell_call_id: str | None = None,
 ) -> datetime | None:
     # The unique key is the slot. Insert claims it. A duplicate updates that row
     # only when updated_at is older than the cooldown, so one caller wins.
     now = datetime.now(UTC)
     slot = {
         "tenant_id": str(tenant_id),
-        "type": "webhook_error",
+        "type": alert_type,
         "reason": reason,
         "agent_id": agent_id,
         "workspace_id": None if workspace_id is None else str(workspace_id),
+        "retell_call_id": retell_call_id,
         "updated_at": now.isoformat(),
     }
     db = admin_database(settings)
@@ -190,17 +205,23 @@ def claim_alert(
     if inserted is not None:
         return _alert_claimed_at(inserted, tenant_id, reason)
 
-    cutoff = (now - timedelta(minutes=settings.webhook_alert_cooldown_minutes)).isoformat()
+    cutoff = (now - timedelta(minutes=cooldown_minutes)).isoformat()
     try:
-        updated = (
+        update = (
             db.table("alerts").update({
                 "agent_id": slot["agent_id"],
                 "workspace_id": slot["workspace_id"],
+                "retell_call_id": slot["retell_call_id"],
                 "updated_at": slot["updated_at"],
             })
-            .eq("tenant_id", slot["tenant_id"]).eq("type", slot["type"]).eq("reason", reason)
-            .lt("updated_at", cutoff).execute().data
+            .eq("tenant_id", slot["tenant_id"]).eq("type", alert_type)
         )
+        # credit_exhausted is unique on workspace; webhook_error on reason.
+        if alert_type == "credit_exhausted":
+            update = update.eq("workspace_id", slot["workspace_id"])
+        else:
+            update = update.eq("reason", reason)
+        updated = update.lt("updated_at", cutoff).execute().data
     except (APIError, httpx.RequestError) as exc:
         _log_alert_claim_failure(tenant_id, reason, exc)
         return None
@@ -211,13 +232,13 @@ def claim_alert(
 
 def _log_alert_claim_failure(tenant_id: UUID, reason: str, error: object) -> None:
     logger.error(
-        "webhook_alert_claim_failed tenant_id=%s reason=%s error_class=%s",
+        "alert_claim_failed tenant_id=%s reason=%s error_class=%s",
         tenant_id, reason, type(error).__name__,
     )
 
 
 def _alert_claimed_at(data: object, tenant_id: UUID, reason: str) -> datetime | None:
-    # (tenant_id, type, reason) is unique, so a claim is one row.
+    # A successful claim returns one row.
     if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
         _log_alert_claim_failure(tenant_id, reason, data)
         return None
@@ -293,34 +314,18 @@ def _insert_credit_call(db, tenant: Tenant, workspace: TenantWorkspace, call: Cr
     return _timestamp(rows[0].get("created_at"))
 
 
-def _stored_credit_call_time(db, tenant_id: UUID, call_id: str) -> datetime:
+def _credit_slot_call_id(db, tenant_id: UUID, workspace_id: UUID) -> str | None:
+    # Unique on (tenant_id, workspace_id) for credit_exhausted.
     rows = _rows(
-        db.table("retell_calls").select("created_at")
-        .eq("tenant_id", str(tenant_id)).eq("retell_call_id", call_id).execute()
+        db.table("alerts").select("retell_call_id")
+        .eq("tenant_id", str(tenant_id)).eq("type", "credit_exhausted")
+        .eq("workspace_id", str(workspace_id)).execute()
     )
-    if len(rows) != 1:
+    if not rows:
+        return None
+    if len(rows) != 1 or not isinstance(rows[0].get("retell_call_id"), str):
         raise CreditAlertResultError("credit alert result")
-    return _timestamp(rows[0].get("created_at"))
-
-
-def _first_credit_call_in_window(db, tenant_id: UUID, workspace_id: UUID, call_id: str,
-                                 created_at: datetime, cooldown_minutes: int) -> bool:
-    cutoff = (created_at - timedelta(minutes=cooldown_minutes)).isoformat()
-    rows = _rows(
-        db.table("retell_calls").select("retell_call_id,created_at")
-        .eq("tenant_id", str(tenant_id)).eq("workspace_id", str(workspace_id))
-        .eq("disconnection_reason", "credit_exhausted").gt("created_at", cutoff).execute()
-    )
-    for row in rows:
-        if not isinstance(row, dict):
-            raise CreditAlertResultError("credit alert result")
-        other_id = row.get("retell_call_id")
-        if other_id == call_id:
-            continue
-        other_at = _timestamp(row.get("created_at"))
-        if other_at < created_at or (other_at == created_at and str(other_id) < call_id):
-            return False
-    return True
+    return rows[0]["retell_call_id"]
 
 
 def _credit_slack_sent(db, tenant_id: UUID, call_id: str) -> bool:

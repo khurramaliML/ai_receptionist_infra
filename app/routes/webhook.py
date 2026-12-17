@@ -156,6 +156,7 @@ async def _reject_unauthorized(
         try:
             claimed = await run_in_threadpool(
                 claim_alert, settings, tenant_id, reason, agent_id, workspace_id,
+                "webhook_error", settings.webhook_alert_cooldown_minutes,
             )
             if claimed is not None:
                 if settings.alerts_email_receivers:
