@@ -11,6 +11,10 @@ def _retell_client(api_key: str) -> Retell:
     return Retell(api_key=api_key)
 
 
+def retell_client(api_key: str) -> Retell:
+    return _retell_client(api_key)
+
+
 def verify_retell_signature(raw_body: str, signature: str | None, api_key: str) -> bool:
     if signature is None or not signature or len(signature) > 256:
         return False

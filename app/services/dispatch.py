@@ -30,7 +30,11 @@ def weekly_report_email(recipient: str, subject: str, context: dict[str, str]) -
 
 
 def emails_for_event(
-    event: CallAnalyzedEvent | ChatAnalyzedEvent, tenant: Tenant, *, saved_email: str | None = None,
+    event: CallAnalyzedEvent | ChatAnalyzedEvent,
+    tenant: Tenant,
+    *,
+    saved_email: str | None = None,
+    include_summary: bool = True,
 ) -> list[OutboundEmail]:
     analysis = event.call.call_analysis.custom_analysis_data
     recipient = customer_email(analysis.caller_email)
@@ -44,15 +48,17 @@ def emails_for_event(
     request_type = normalize_request_type(analysis.request_type)
     failed = _request_failed(request_type, analysis)
     summary_subject = f"{channel.capitalize()} summary: {caller} — {request_label}"
-    emails = [
-        _email(
-            "owner",
-            tenant.owner_email,
-            _SUMMARY_FAILED if failed else _SUMMARY,
-            f"[Action Required] Summary: {caller} — {request_label} not confirmed" if failed else summary_subject,
-            context,
+    emails: list[OutboundEmail] = []
+    if include_summary:
+        emails.append(
+            _email(
+                "owner",
+                tenant.owner_email,
+                _SUMMARY_FAILED if failed else _SUMMARY,
+                f"[Action Required] Summary: {caller} — {request_label} not confirmed" if failed else summary_subject,
+                context,
+            )
         )
-    ]
 
     if request_type == "booking" and analysis.booking_confirmed:
         emails.append(

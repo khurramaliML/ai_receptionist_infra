@@ -20,6 +20,9 @@ _TEXT_LIMITS = {
     "next_step": 2000,
     "call_score": 32,
     "call_flag": 64,
+    "booking_id": 128,
+    "previous_booking_id": 128,
+    "appointment_starts_at": 64,
 }
 
 CALL_ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
@@ -51,6 +54,9 @@ class CustomAnalysisData(BaseModel):
     next_step: str = ""
     call_score: str = ""
     call_flag: str = ""
+    booking_id: str = ""
+    previous_booking_id: str = ""
+    appointment_starts_at: str = ""
 
     @field_validator("request_type", mode="before")
     @classmethod
@@ -95,7 +101,10 @@ class CustomAnalysisData(BaseModel):
                 value = str(value)
             else:
                 return ""
-        return value.strip()[: _TEXT_LIMITS[info.field_name]]
+        stripped = value.strip()
+        if info.field_name in ("booking_id", "previous_booking_id") and len(stripped) > _TEXT_LIMITS[info.field_name]:
+            return ""
+        return stripped[: _TEXT_LIMITS[info.field_name]]
 
 
 class CallAnalysis(BaseModel):
@@ -129,7 +138,40 @@ class RetellCall(BaseModel):
     start_timestamp: Annotated[int, Field(ge=0, le=9_999_999_999_999)] | None = None
     recording_url: Annotated[str, Field(max_length=2000)] | None = None
     disconnection_reason: Annotated[str, Field(max_length=64)] | None = None
+    direction: Literal["inbound", "outbound"] | None = None
+    chat_type: Literal["api_chat", "sms_chat"] | None = None
+    metadata: dict[str, object] = Field(default_factory=dict)
+    retell_llm_dynamic_variables: dict[str, str] = Field(default_factory=dict)
     call_analysis: CallAnalysis
+
+    @field_validator("direction", mode="before")
+    @classmethod
+    def call_direction(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip().casefold() in ("inbound", "outbound"):
+            return value.strip().casefold()
+        return None
+
+    @field_validator("chat_type", mode="before")
+    @classmethod
+    def chat_kind(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip() in ("api_chat", "sms_chat"):
+            return value.strip()
+        return None
+
+    @field_validator("metadata", mode="before")
+    @classmethod
+    def metadata_object(cls, value: object) -> object:
+        return value if isinstance(value, dict) else {}
+
+    @field_validator("retell_llm_dynamic_variables", mode="before")
+    @classmethod
+    def dynamic_variables(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return {}
+        return {
+            key: item for key, item in value.items()
+            if isinstance(key, str) and isinstance(item, str)
+        }
 
     @field_validator("start_timestamp", "end_timestamp", mode="before")
     @classmethod
@@ -164,6 +206,14 @@ class CreditExhaustedCall(BaseModel):
     disconnection_reason: Literal["credit_exhausted"]
     end_timestamp: Annotated[int, Field(ge=0, le=9_999_999_999_999)] | None = None
     start_timestamp: Annotated[int, Field(ge=0, le=9_999_999_999_999)] | None = None
+    direction: Literal["inbound", "outbound"] | None = None
+
+    @field_validator("direction", mode="before")
+    @classmethod
+    def call_direction(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip().casefold() in ("inbound", "outbound"):
+            return value.strip().casefold()
+        return None
 
     @field_validator("start_timestamp", "end_timestamp", mode="before")
     @classmethod

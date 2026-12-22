@@ -71,8 +71,136 @@ def agent_workspace(settings: Settings, tenant_id: UUID, agent_id: str) -> Tenan
     return TenantWorkspace.model_validate(rows[0]["tenant_workspaces"]) if rows else None
 
 
+def workspace_for_tenant(
+    settings: Settings, tenant_id: UUID, workspace_id: UUID,
+) -> TenantWorkspace | None:
+    rows = (
+        admin_database(settings).table("tenant_workspaces")
+        .select("id,name,secret_key_ref,sender_name,sender_email")
+        .eq("id", str(workspace_id)).eq("tenant_id", str(tenant_id)).execute().data
+    )
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise ReminderJobError("workspace lookup")
+    return TenantWorkspace.model_validate(rows[0])
+
+
+def reminder_booking_details(
+    settings: Settings, tenant_id: UUID, workspace_id: UUID, booking_id: str,
+) -> dict[str, str] | None:
+    if not booking_id:
+        return None
+    rows = (
+        admin_database(settings).table("retell_calls")
+        .select("notification_data,created_at")
+        .eq("tenant_id", str(tenant_id)).eq("workspace_id", str(workspace_id))
+        .contains("notification_data", {"booking_id": booking_id})
+        .order("created_at", desc=True).execute().data
+    )
+    if not isinstance(rows, list):
+        raise ReminderJobError("reminder booking lookup")
+    for row in rows:
+        details = row.get("notification_data") if isinstance(row, dict) else None
+        if not isinstance(details, dict):
+            continue
+        phone = _contact_phone(str(details.get("caller_phone_e164") or details.get("caller_phone") or ""))
+        starts_at = details.get("appointment_starts_at")
+        if phone is None or not isinstance(starts_at, str) or not starts_at.strip():
+            continue
+        return {"customer_phone": phone, "appointment_starts_at": starts_at.strip()}
+    return None
+
+
+def reminder_job(
+    settings: Settings, tenant_id: UUID, booking_id: str, reminder_kind: str,
+) -> dict | None:
+    rows = (
+        admin_database(settings).table("reminder_jobs").select("*")
+        .eq("tenant_id", str(tenant_id)).eq("booking_id", booking_id)
+        .eq("reminder_kind", reminder_kind).execute().data
+    )
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise ReminderJobError("reminder job lookup")
+    return rows[0]
+
+
+def reminder_job_by_id(settings: Settings, tenant_id: UUID, job_id: UUID) -> dict | None:
+    rows = (
+        admin_database(settings).table("reminder_jobs").select("*")
+        .eq("id", str(job_id)).eq("tenant_id", str(tenant_id)).execute().data
+    )
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise ReminderJobError("reminder job lookup")
+    return rows[0]
+
+
+def dialing_reminder_job(
+    settings: Settings, tenant_id: UUID, booking_id: str, reminder_kind: str,
+) -> dict | None:
+    rows = (
+        admin_database(settings).table("reminder_jobs").select("*")
+        .eq("tenant_id", str(tenant_id)).eq("booking_id", booking_id)
+        .eq("reminder_kind", reminder_kind).in_("status", ["claimed", "dialing", "placed"]).execute().data
+    )
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise ReminderJobError("reminder job lookup")
+    return rows[0]
+
+
+def insert_reminder_job(settings: Settings, row: dict) -> None:
+    admin_database(settings).table("reminder_jobs").insert(row).execute()
+
+
+def update_reminder_job(
+    settings: Settings, job_id: str, tenant_id: UUID, values: dict, *, status: str | None = None,
+) -> bool:
+    query = (
+        admin_database(settings).table("reminder_jobs").update(values)
+        .eq("id", job_id).eq("tenant_id", str(tenant_id))
+    )
+    if status is not None:
+        query = query.eq("status", status)
+    updated = query.select("id").execute().data
+    return bool(updated)
+
+
+def claim_reminder_jobs(settings: Settings, limit: int, claim_seconds: int) -> list[dict]:
+    rows = admin_database(settings).rpc("claim_reminder_jobs", {
+        "p_limit": limit,
+        "p_claim_seconds": claim_seconds,
+    }).execute().data
+    return rows if isinstance(rows, list) else []
+
+
+class ReminderJobError(Exception):
+    """A reminder job lookup did not return the expected row."""
+
+
+def stored_retell_call_id(
+    settings: Settings, tenant_id: UUID, event: CallAnalyzedEvent | ChatAnalyzedEvent,
+) -> UUID | None:
+    record_id = f"chat:{event.call.call_id}" if event.event == "chat_analyzed" else event.call.call_id
+    rows = (
+        admin_database(settings).table("retell_calls").select("id")
+        .eq("tenant_id", str(tenant_id)).eq("retell_call_id", record_id).execute().data
+    )
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise ReminderJobError("retell call lookup")
+    return UUID(rows[0]["id"])
+
+
 def record_call(
     settings: Settings, tenant: Tenant, workspace: TenantWorkspace, event: CallAnalyzedEvent | ChatAnalyzedEvent,
+    *, queue_emails: bool = True, include_summary: bool = True,
 ) -> None:
     call = event.call
     # A colon cannot occur in a validated voice call ID.
@@ -105,7 +233,10 @@ def record_call(
             saved_email = contacts[0]["email"]
 
     sender = from_address(workspace.sender_name, workspace.sender_email, settings.host_email)
-    jobs = emails_for_event(event, tenant, saved_email=saved_email)
+    jobs = (
+        emails_for_event(event, tenant, saved_email=saved_email, include_summary=include_summary)
+        if queue_emails else []
+    )
     # Retries reuse the original send_payload even if tenant settings or templates change.
     db.rpc("record_receptionist_call", {
         "p_call": {
@@ -118,6 +249,7 @@ def record_call(
             "notification_data": notification_data,
             "disconnection_reason": call.disconnection_reason,
             "workspace_id": str(workspace.id),
+            "direction": call.direction,
         },
         "p_jobs": [
             {
@@ -306,6 +438,7 @@ def _insert_credit_call(db, tenant: Tenant, workspace: TenantWorkspace, call: Cr
         "notification_data": notification_data,
         "disconnection_reason": "credit_exhausted",
         "workspace_id": str(workspace.id),
+        "direction": call.direction,
     }, on_conflict="retell_call_id", ignore_duplicates=True).execute())
     if not rows:
         return None

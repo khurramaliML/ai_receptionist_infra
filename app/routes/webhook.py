@@ -12,13 +12,16 @@ from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings, get_settings, resolve_retell_secret
 from app.database import (
-    CreditAlertResultError, active_tenant, agent_workspace, claim_alert, queue_webhook_unauthorized_email,
-    record_call, record_credit_exhausted_call, record_credit_slack_sent,
+    CreditAlertResultError, ReminderJobError, active_tenant, agent_workspace, claim_alert,
+    queue_webhook_unauthorized_email, record_call, record_credit_exhausted_call, record_credit_slack_sent,
 )
 from app.models.retell import CallAnalyzedEvent, ChatAnalyzedEvent, CreditExhaustedCall, WebhookAccepted
 from app.models.tenant import Tenant
 from app.models.workspace import TenantWorkspace
 from app.services.credit_alert import is_credit_exhausted, post_credit_slack, slack_message
+from app.services.reminders import (
+    apply_reminder_outcome, is_reminder_outcome, queues_receptionist_emails, schedule_reminders,
+)
 from app.services.signature import verify_retell_signature
 from app.services.webhook_alert import slack_message as webhook_slack_message
 from app.worker import drain
@@ -72,7 +75,10 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
     if not verify_retell_signature(decoded, signature, secret):
         await _reject_unauthorized(settings, tenant_id, "invalid_signature", agent_id, workspace.id)
     if is_credit_exhausted(payload):
-        return await accept_credit_exhausted(tenant_id, settings, tenant, workspace, payload)
+        accepted = await accept_credit_exhausted(tenant_id, settings, tenant, workspace, payload)
+        if event_type == "call_analyzed":
+            await _apply_credit_reminder_outcome(settings, tenant, payload)
+        return accepted
     if event_type not in ("call_analyzed", "chat_analyzed"):
         return WebhookAccepted(status="accepted")
 
@@ -84,13 +90,21 @@ async def retell_webhook(tenant_id: UUID, request: Request, settings: SettingsDe
         detail = "Invalid chat report" if is_chat else "Invalid call report"
         raise HTTPException(status_code=400, detail=detail) from None
 
+    reminder_outcome = is_reminder_outcome(event)
     try:
-        await run_in_threadpool(record_call, settings, tenant, workspace, event)
+        await run_in_threadpool(
+            record_call, settings, tenant, workspace, event,
+            queue_emails=queues_receptionist_emails(event),
+            include_summary=not reminder_outcome,
+        )
+        if reminder_outcome:
+            await run_in_threadpool(apply_reminder_outcome, settings, tenant, event)
+        await run_in_threadpool(schedule_reminders, settings, tenant, workspace, event)
     except TemplateError as exc:
         logger.error("retell_email_render_failed tenant_id=%s call_id=%s error_class=%s",
                      tenant_id, event.call.call_id, type(exc).__name__)
         raise HTTPException(status_code=503, detail="Webhook temporarily unavailable") from None
-    except (APIError, httpx.RequestError) as exc:
+    except (APIError, httpx.RequestError, ReminderJobError) as exc:
         raise _unavailable(exc) from None
     try:
         await drain(max_seconds=settings.email_webhook_drain_seconds, settings=settings)
@@ -134,6 +148,19 @@ async def accept_credit_exhausted(
         except Exception:
             logger.exception("email_drain_failed tenant_id=%s", tenant_id)
     return WebhookAccepted(status="accepted")
+
+
+async def _apply_credit_reminder_outcome(settings: Settings, tenant: Tenant, payload: dict) -> None:
+    try:
+        event = CallAnalyzedEvent.model_validate(payload)
+    except ValidationError:
+        return
+    if not is_reminder_outcome(event):
+        return
+    try:
+        await run_in_threadpool(apply_reminder_outcome, settings, tenant, event)
+    except (APIError, httpx.RequestError, ReminderJobError) as exc:
+        raise _unavailable(exc) from None
 
 
 def _usable_agent_id(value: object) -> str | None:

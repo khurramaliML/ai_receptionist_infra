@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from app.config import get_settings
 from app.models.retell import HealthResponse
 from app.routes.clients import router as clients_router
+from app.routes.reminders import router as reminders_router
 from app.routes.webhook import router as webhook_router
 from app.routes.weekly_reports import router as weekly_reports_router
 
@@ -17,6 +18,7 @@ def create_app() -> FastAPI:
     application.include_router(webhook_router)
     application.include_router(clients_router)
     application.include_router(weekly_reports_router)
+    application.include_router(reminders_router)
 
     @application.get("/health")
     def health() -> HealthResponse:
