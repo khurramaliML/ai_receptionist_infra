@@ -249,7 +249,7 @@ def record_call(
             "notification_data": notification_data,
             "disconnection_reason": call.disconnection_reason,
             "workspace_id": str(workspace.id),
-            "direction": call.direction,
+            "call_type": call.direction,
         },
         "p_jobs": [
             {
@@ -438,7 +438,7 @@ def _insert_credit_call(db, tenant: Tenant, workspace: TenantWorkspace, call: Cr
         "notification_data": notification_data,
         "disconnection_reason": "credit_exhausted",
         "workspace_id": str(workspace.id),
-        "direction": call.direction,
+        "call_type": call.direction,
     }, on_conflict="retell_call_id", ignore_duplicates=True).execute())
     if not rows:
         return None
