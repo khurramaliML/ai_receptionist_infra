@@ -198,6 +198,16 @@ def stored_retell_call_id(
     return UUID(rows[0]["id"])
 
 
+def stored_call_type(direction: str | None, *, chat: bool = False) -> str | None:
+    # Keep Retell inbound or outbound. A voice call with no direction is inbound.
+    # A chat with no direction stays null.
+    if direction in ("inbound", "outbound"):
+        return direction
+    if chat:
+        return None
+    return "inbound"
+
+
 def record_call(
     settings: Settings, tenant: Tenant, workspace: TenantWorkspace, event: CallAnalyzedEvent | ChatAnalyzedEvent,
     *, queue_emails: bool = True, include_summary: bool = True,
@@ -249,7 +259,7 @@ def record_call(
             "notification_data": notification_data,
             "disconnection_reason": call.disconnection_reason,
             "workspace_id": str(workspace.id),
-            "direction": call.direction,
+            "call_type": stored_call_type(call.direction, chat=event.event == "chat_analyzed"),
         },
         "p_jobs": [
             {
@@ -438,7 +448,7 @@ def _insert_credit_call(db, tenant: Tenant, workspace: TenantWorkspace, call: Cr
         "notification_data": notification_data,
         "disconnection_reason": "credit_exhausted",
         "workspace_id": str(workspace.id),
-        "direction": call.direction,
+        "call_type": stored_call_type(call.direction),
     }, on_conflict="retell_call_id", ignore_duplicates=True).execute())
     if not rows:
         return None
